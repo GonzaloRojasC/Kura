@@ -23,7 +23,7 @@ Branch: `feat/phase-1-foundation` · Delivery: ask-on-risk · Runners: `vitest` 
 
 | ID | Specs | Route | Status | Commit |
 |----|-------|-------|--------|--------|
-| T1 | S5 | inline | done | c3a148c + close commit |
+| T1 | S5 | inline | done | c3a148c, 4ef0ed2 |
 | T2 | S6 | inline | pending | — |
 | T3 | S7 | inline | pending | — |
 | T4 | S8 | inline | pending | — |
@@ -45,4 +45,5 @@ Route rationale: sequential dependent units; no Writer trigger (no parallel inde
 - L5 (RDD): mode on (default). T1 commit c3a148c assessed late against the empty tree: risk medium, `review_due: false`, reason `under_budget` → no native review; stays pending until a high-risk commit or user request.
 - L6 (2026-12-10): user opened Docker Desktop and asked to stop unused containers. Stopped (not removed) `blueflow-lab-suricata-1`, `-victim-1`, `-attacker-1` (restart policy unless-stopped, so they stay down). First `npx supabase start` paused at user request mid image pull (9 Supabase images cached, no containers created); CLI process stopped. User: "t2 lo dejamos pa despues".
 - L7 (2026-12-11): `npx supabase start` completed. `supabase_vector` (log collector) went unhealthy (cannot read the Docker socket on Windows); disabled `analytics` in `supabase/config.jsonc`. After restart: 10 containers, 0 unhealthy; Auth health 200, Studio 200, Postgres 17.12 answers, `vector` extension available. T1 closed. The CLI again offered the experimental local stack; not applied.
+- L8 (RDD): 4ef0ed2 assessed vs c3a148c: medium, under_budget, no review (pending slice c3a148c..4ef0ed2).
 - Next: T2 schema (S6), when the user resumes it. Before T2, start Docker Desktop and `npx supabase start`.
