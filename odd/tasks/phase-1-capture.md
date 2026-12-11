@@ -23,7 +23,7 @@ Branch: `feat/phase-1-foundation` · Delivery: ask-on-risk · Runners: `vitest` 
 
 | ID | Specs | Route | Status | Commit |
 |----|-------|-------|--------|--------|
-| T1 | S5 | inline | done (supabase start pending: Docker daemon off) | first commit on branch |
+| T1 | S5 | inline | done | c3a148c + close commit |
 | T2 | S6 | inline | pending | — |
 | T3 | S7 | inline | pending | — |
 | T4 | S8 | inline | pending | — |
@@ -42,4 +42,7 @@ Route rationale: sequential dependent units; no Writer trigger (no parallel inde
 - L3: Environment — no pnpm (use npm), Supabase CLI via `npx supabase` (3.6.0), Docker installed but daemon not running at T1 start; remote repo empty, work on `feat/phase-1-foundation`.
 - L4 (T1): Scaffolded `web/` (Next.js 16.5.1, React 19.3, Tailwind 4, App Router, src dir; its AGENTS.md warns APIs differ — read `node_modules/next/dist/docs/` before coding), `worker/` (uv package `kura-worker`, Python 3.12, pytest + ruff), `supabase/` (`config.jsonc`, Postgres 17). Root README, MIT LICENSE (default, user may change), `.gitattributes` (LF), `.gitignore` (ignores `.atl/`). `.env.example` files could not be written (permission rule denies `.env*`); variables are documented in README tables instead.
   Checks: `uv run pytest` 1 passed; `ruff check` clean; `npm run lint` clean; `npm run build` OK; `next dev` served `/` with HTTP 200. Pending: `npx supabase start` (Docker Desktop not running). The CLI also offered an experimental local stack (`SUPABASE_EXPERIMENTAL_STACK_ENABLED`); not applied, offered to user.
-- Next: T2 schema (S6).
+- L5 (RDD): mode on (default). T1 commit c3a148c assessed late against the empty tree: risk medium, `review_due: false`, reason `under_budget` → no native review; stays pending until a high-risk commit or user request.
+- L6 (2026-12-10): user opened Docker Desktop and asked to stop unused containers. Stopped (not removed) `blueflow-lab-suricata-1`, `-victim-1`, `-attacker-1` (restart policy unless-stopped, so they stay down). First `npx supabase start` paused at user request mid image pull (9 Supabase images cached, no containers created); CLI process stopped. User: "t2 lo dejamos pa despues".
+- L7 (2026-12-11): `npx supabase start` completed. `supabase_vector` (log collector) went unhealthy (cannot read the Docker socket on Windows); disabled `analytics` in `supabase/config.jsonc`. After restart: 10 containers, 0 unhealthy; Auth health 200, Studio 200, Postgres 17.12 answers, `vector` extension available. T1 closed. The CLI again offered the experimental local stack; not applied.
+- Next: T2 schema (S6), when the user resumes it. Before T2, start Docker Desktop and `npx supabase start`.

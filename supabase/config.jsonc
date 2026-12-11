@@ -465,8 +465,10 @@
     // },
   },
 
+  // Disabled: the log collector (vector) cannot read the Docker socket on
+  // Windows and turns unhealthy. Kura does not use Studio's Logs explorer.
   "analytics": {
-    "enabled": true,
+    "enabled": false,
     "port": 54327,
     // Configure one of the supported backends: `postgres`, `bigquery`.
     "backend": "postgres"
