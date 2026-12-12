@@ -24,3 +24,6 @@ Thumbs.db
 
 # Local agent tooling
 .atl/
+
+# Vercel CLI link
+.vercel/
