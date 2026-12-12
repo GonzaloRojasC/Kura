@@ -47,6 +47,8 @@ npx supabase test db       # runs the pgTAP tests in supabase/tests
 cd web
 npm install
 npm run dev                # http://localhost:3000
+npm test                   # unit tests
+npm run test:integration   # API tests against the local Supabase stack
 
 # 3. Worker
 cd worker
@@ -81,6 +83,33 @@ visitors see nothing.
 | Variable | Value |
 |---|---|
 | `DATABASE_URL` | Postgres connection string (local: `postgresql://postgres:postgres@127.0.0.1:54322/postgres`) |
+
+## Capture API
+
+`POST /api/capture` saves a link for the signed-in user.
+
+```http
+POST /api/capture
+Authorization: Bearer <Supabase access token>
+Content-Type: application/json
+
+{ "url": "https://youtu.be/dQw4w9WgXcQ?si=abc", "capturedFrom": "android" }
+```
+
+`capturedFrom` is optional (`android`, `ios`, `extension` or `web`; default
+`web`). The URL is normalized before saving: tracking parameters (`utm_*`,
+`si`, `igsh`, `igshid`, `fbclid`) are removed and YouTube links (`youtu.be`,
+`m.youtube.com`) become `https://www.youtube.com/watch?v=…`, so the same
+content is saved once. URLs longer than 2048 characters, with control
+characters, with embedded credentials (`user:pass@`) or a `youtu.be` link
+without a video id are rejected with `invalid_url`.
+
+| Status | Body | Meaning |
+|---|---|---|
+| 201 | `{ "id", "status": "pending", "duplicate": false }` | Saved and queued for processing |
+| 200 | `{ "id", "status", "duplicate": true }` | Already saved; nothing new is queued |
+| 400 | `{ "error": "invalid_body" }` or `{ "error": "invalid_url" }` | Missing or invalid fields |
+| 401 | `{ "error": "missing_token" }` or `{ "error": "invalid_token" }` | No valid session |
 
 ## Roadmap
 
