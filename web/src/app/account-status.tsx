@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 
 import { getBrowserClient } from "@/lib/supabase/browser";
 
-/** Shows who is signed in; the item list arrives in a later task. */
+/** Shows who is signed in, with sign in and sign out. */
 export function AccountStatus() {
   const [email, setEmail] = useState<string | null | undefined>(undefined);
 
