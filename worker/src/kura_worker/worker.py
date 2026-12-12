@@ -1,0 +1,134 @@
+"""The job loop: claim a job, process it, report the outcome, repeat."""
+
+import logging
+import threading
+from collections.abc import Callable
+
+import psycopg
+
+from . import __version__
+from .config import Settings
+from .queue import ClaimedJob, JobQueue
+
+log = logging.getLogger(__name__)
+
+# Errors are shown to the user next to the item; keep them readable.
+MAX_ERROR_LENGTH = 1000
+
+Handler = Callable[[ClaimedJob], None]
+
+
+class PermanentJobError(Exception):
+    """Processing can never succeed for this item; do not retry it.
+
+    Its message is shown to the user, so write it for a person.
+    """
+
+
+class Worker:
+    def __init__(self, settings: Settings, queue: JobQueue, handler: Handler) -> None:
+        self._settings = settings
+        self._queue = queue
+        self._handler = handler
+        self._stopping = threading.Event()
+        self._current_job_id: int | None = None
+        self._heartbeat_thread: threading.Thread | None = None
+
+    def run_once(self) -> bool:
+        """Processes one job. Returns False when the queue had nothing ready."""
+        worker_id = self._settings.worker_id
+        job = self._queue.claim(worker_id)
+        if job is None:
+            return False
+
+        self._current_job_id = job.job_id
+        log.info(
+            "processing job %s (%s, attempt %s)",
+            job.job_id,
+            job.canonical_url,
+            job.attempts,
+        )
+        try:
+            self._process(job)
+        except psycopg.errors.RaiseException as error:
+            # complete_job / fail_job refused: the lease expired (the PC slept, or
+            # the worker stalled) and another worker or claim_job took the job over.
+            log.warning("job %s is no longer ours, dropping it: %s", job.job_id, error)
+        finally:
+            self._current_job_id = None
+        return True
+
+    def _process(self, job: ClaimedJob) -> None:
+        worker_id = self._settings.worker_id
+        try:
+            self._handler(job)
+        except PermanentJobError as error:
+            self._queue.fail(
+                job.job_id, worker_id, _truncate(str(error)), retryable=False
+            )
+            log.warning("job %s failed for good: %s", job.job_id, error)
+        except Exception as error:
+            status = self._queue.fail(
+                job.job_id,
+                worker_id,
+                _truncate(f"{type(error).__name__}: {error}"),
+                retryable=True,
+            )
+            log.exception("job %s failed (%s)", job.job_id, status)
+        else:
+            self._queue.complete(job.job_id, worker_id)
+            log.info("job %s done", job.job_id)
+
+    def run(self) -> None:
+        """Processes jobs until stop() is called."""
+        log.info("kura-worker %s started as %r", __version__, self._settings.worker_id)
+        self.start_heartbeat()
+        try:
+            while not self._stopping.is_set():
+                try:
+                    worked = self.run_once()
+                except psycopg.Error as error:
+                    # Connection lost or an unexpected database error: never die,
+                    # wait and try again (a dropped connection is reopened).
+                    log.warning("database error, retrying: %s", error)
+                    worked = False
+                if not worked:
+                    self._stopping.wait(self._settings.poll_interval)
+        finally:
+            self.stop()
+            log.info("kura-worker stopped")
+
+    def start_heartbeat(self) -> None:
+        if self._heartbeat_thread is None:
+            self._heartbeat_thread = threading.Thread(
+                target=self._beat, name="kura-heartbeat", daemon=True
+            )
+            self._heartbeat_thread.start()
+
+    def stop(self) -> None:
+        self._stopping.set()
+        thread = self._heartbeat_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=5)
+
+    def _beat(self) -> None:
+        # First beat right away, so the web app sees the worker as soon as it starts.
+        while True:
+            try:
+                self._queue.heartbeat(
+                    self._settings.worker_id, __version__, self._current_job_id
+                )
+            except Exception as error:
+                log.warning("heartbeat failed: %s", error, exc_info=True)
+            if self._stopping.wait(self._settings.heartbeat_interval):
+                return
+
+
+def _truncate(message: str) -> str:
+    # Postgres text cannot hold NUL characters.
+    message = message.replace("\x00", "")
+    return (
+        message
+        if len(message) <= MAX_ERROR_LENGTH
+        else message[: MAX_ERROR_LENGTH - 1] + "…"
+    )

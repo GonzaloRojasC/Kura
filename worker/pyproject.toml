@@ -7,7 +7,9 @@ authors = [
     { name = "Gonzalo", email = "gonzalo.rojas.c@uni.pe" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "psycopg[binary]>=3.3.10",
+]
 
 [project.scripts]
 kura-worker = "kura_worker:main"

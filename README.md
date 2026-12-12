@@ -53,8 +53,8 @@ npm run test:integration   # API tests against the local Supabase stack
 # 3. Worker
 cd worker
 uv sync
-uv run kura-worker
-uv run pytest
+uv run --env-file .env kura-worker   # Ctrl+C to stop
+uv run pytest                        # needs the local Supabase stack
 ```
 
 ### Your account
@@ -80,9 +80,16 @@ visitors see nothing.
 
 `worker/.env`:
 
+`DATABASE_URL` connects as the database owner (`postgres`): the queue functions
+are closed to the API roles, so only this connection can run them. Treat it like
+the secret key and keep it on your PC only.
+
 | Variable | Value |
 |---|---|
 | `DATABASE_URL` | Postgres connection string (local: `postgresql://postgres:postgres@127.0.0.1:54322/postgres`) |
+| `KURA_WORKER_ID` | Optional. Name shown in heartbeats and job locks; defaults to the computer name |
+| `KURA_POLL_INTERVAL` | Optional. Seconds between queue checks when idle (default `5`; must be positive) |
+| `KURA_HEARTBEAT_INTERVAL` | Optional. Seconds between heartbeats (default `30`; must be positive) |
 
 ## Capture API
 
