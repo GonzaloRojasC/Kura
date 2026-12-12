@@ -1,23 +1,36 @@
-"""Summary, key points, tags and type for an extracted link, written by Claude.
+"""Summary, key points, tags and type for an extracted link.
 
-Runs through the Claude Agent SDK, so it uses the owner's own Claude Code
-login on this PC. The model gets no tools and none of the owner's Claude Code
-setup (settings, CLAUDE.md, hooks, MCP servers, plugins): the content comes
-from the web and may try to give it instructions, so all it can do is answer.
+Two kinds of writer, tried in order by FallbackSynthesizer:
+
+- OpenAICompatibleSynthesizer: any chat API in the OpenAI format, such as a
+  local OmniRoute that rotates free models. Cheap, so it goes first.
+- AgentSdkSynthesizer: Claude through the Claude Agent SDK, using the owner's
+  own Claude Code login on this PC. The model gets no tools and none of the
+  owner's Claude Code setup (settings, CLAUDE.md, hooks, MCP servers,
+  plugins).
+
+Either way the content comes from the web and may try to give instructions,
+so the model can only answer, and its answer must fit the Synthesis schema.
 """
 
 import asyncio
+import json
+import logging
 import re
 import tempfile
-from collections.abc import AsyncIterator, Callable
-from typing import Annotated, Any, Literal
+from collections.abc import AsyncIterator, Callable, Sequence
+from typing import Annotated, Any, Literal, Protocol
 
+import httpx
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage
 from claude_agent_sdk import query as sdk_query
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from .errors import PermanentJobError
 from .extract import Extraction
+
+log = logging.getLogger(__name__)
 
 ContentType = Literal["tutorial", "news", "job_offer", "opinion", "resource", "other"]
 
@@ -55,6 +68,10 @@ class SynthesisFailedError(Exception):
     """Claude could not answer this time (rate limit, outage); retry later."""
 
 
+class ProviderFailedError(Exception):
+    """A cheaper provider could not give a usable answer; try the next one."""
+
+
 class Synthesis(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -67,6 +84,9 @@ class Synthesis(BaseModel):
     )
     content_type: ContentType
     language: str | None = Field(default=None, pattern=r"^[a-z]{2}$")
+    # Which writer produced it, e.g. "claude:haiku"; set by the code, never
+    # asked of the model.
+    provider: SkipJsonSchema[str | None] = None
 
     @field_validator("summary", mode="before")
     @classmethod
@@ -103,6 +123,99 @@ class Synthesis(BaseModel):
 Query = Callable[..., AsyncIterator[Any]]
 
 
+class Synthesizer(Protocol):
+    def synthesize(self, url: str, extraction: Extraction) -> Synthesis: ...
+
+
+class FallbackSynthesizer:
+    """Tries each writer in order; the last one's error decides the job."""
+
+    def __init__(self, synthesizers: Sequence[Synthesizer]) -> None:
+        if not synthesizers:
+            raise ValueError("at least one synthesizer is needed")
+        self._synthesizers = list(synthesizers)
+
+    def synthesize(self, url: str, extraction: Extraction) -> Synthesis:
+        *cheaper, last = self._synthesizers
+        for synthesizer in cheaper:
+            try:
+                return synthesizer.synthesize(url, extraction)
+            except Exception as error:  # noqa: BLE001 - any failure means "next one"
+                log.warning(
+                    "%s could not summarize %s, trying the next writer: %s",
+                    type(synthesizer).__name__,
+                    url,
+                    error,
+                )
+        return last.synthesize(url, extraction)
+
+
+class OpenAICompatibleSynthesizer:
+    """Asks a chat API in the OpenAI format, such as a local OmniRoute."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key: str | None,
+        model: str,
+        timeout: float = 60.0,
+        max_content_chars: int = MAX_CONTENT_CHARS,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._url = base_url.rstrip("/") + "/chat/completions"
+        self._model = model
+        self._max_content_chars = max_content_chars
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self._client = httpx.Client(
+            headers=headers, timeout=timeout, trust_env=False, transport=transport
+        )
+        self._system = (
+            SYSTEM_PROMPT
+            + "\n\nAnswer with only a JSON object that matches this JSON schema:\n"
+            + json.dumps(Synthesis.model_json_schema())
+        )
+
+    def synthesize(self, url: str, extraction: Extraction) -> Synthesis:
+        payload = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": self._system},
+                {
+                    "role": "user",
+                    "content": build_prompt(url, extraction, self._max_content_chars),
+                },
+            ],
+            "response_format": {"type": "json_object"},
+        }
+        try:
+            response = self._client.post(self._url, json=payload)
+        except httpx.HTTPError as error:
+            raise ProviderFailedError(
+                f"{self._model} could not be reached: {type(error).__name__}."
+            ) from error
+        if response.status_code != 200:
+            raise ProviderFailedError(
+                f"{self._model} answered HTTP {response.status_code}."
+            )
+        try:
+            content = response.json()["choices"][0]["message"]["content"]
+            answer = json.loads(_strip_code_fence(content))
+            synthesis = Synthesis.model_validate(answer)
+        except (ValueError, KeyError, IndexError, TypeError) as error:
+            # ValidationError and JSONDecodeError are ValueErrors.
+            raise ProviderFailedError(
+                f"{self._model} gave an answer that does not fit: "
+                f"{type(error).__name__}."
+            ) from error
+        return synthesis.model_copy(
+            update={"provider": f"openai-compatible:{self._model}"}
+        )
+
+    def close(self) -> None:
+        self._client.close()
+
+
 class AgentSdkSynthesizer:
     def __init__(
         self,
@@ -116,7 +229,7 @@ class AgentSdkSynthesizer:
         self._max_content_chars = max_content_chars
 
     def synthesize(self, url: str, extraction: Extraction) -> Synthesis:
-        prompt = self._prompt(url, extraction)
+        prompt = build_prompt(url, extraction, self._max_content_chars)
         # An empty working directory: no project files or CLAUDE.md to pick up.
         with tempfile.TemporaryDirectory(prefix="kura-synthesis-") as cwd:
             options = ClaudeAgentOptions(
@@ -136,7 +249,9 @@ class AgentSdkSynthesizer:
                 },
             )
             result, error = asyncio.run(self._run(prompt, options))
-        return _read(result, error)
+        return _read(result, error).model_copy(
+            update={"provider": f"claude:{self._model}"}
+        )
 
     async def _run(
         self, prompt: str, options: ClaudeAgentOptions
@@ -150,23 +265,6 @@ class AgentSdkSynthesizer:
             # query() raises after yielding an error result; keep both.
             return result, error
         return result, None
-
-    def _prompt(self, url: str, extraction: Extraction) -> str:
-        details = [f"Link: {url}"]
-        for label, value in (
-            ("Title", extraction.title),
-            ("Author", extraction.author),
-            ("Site", extraction.metadata.get("site_name")),
-            ("Description", extraction.metadata.get("description")),
-        ):
-            if value:
-                details.append(f"{label}: {_one_line(str(value))}")
-        content = (extraction.content_md or "(no text was extracted)")[
-            : self._max_content_chars
-        ]
-        # The content must not be able to close the fence early.
-        content = re.sub(r"</(content\s*)>", r"<\\/\1>", content, flags=re.IGNORECASE)
-        return "\n".join(details) + f"\n\n<content>\n{content}\n</content>\n"
 
 
 def _read(result: ResultMessage | None, error: Exception | None) -> Synthesis:
@@ -191,6 +289,29 @@ def _read(result: ResultMessage | None, error: Exception | None) -> Synthesis:
         raise InvalidSynthesisError(
             f"The summary could not be generated: {field}: {problem['msg']}."
         ) from invalid
+
+
+def build_prompt(url: str, extraction: Extraction, max_content_chars: int) -> str:
+    """The link's details, then its text fenced so it reads as data."""
+    details = [f"Link: {url}"]
+    for label, value in (
+        ("Title", extraction.title),
+        ("Author", extraction.author),
+        ("Site", extraction.metadata.get("site_name")),
+        ("Description", extraction.metadata.get("description")),
+    ):
+        if value:
+            details.append(f"{label}: {_one_line(str(value))}")
+    content = (extraction.content_md or "(no text was extracted)")[:max_content_chars]
+    # The content must not be able to close the fence early.
+    content = re.sub(r"</(content\s*)>", r"<\\/\1>", content, flags=re.IGNORECASE)
+    return "\n".join(details) + f"\n\n<content>\n{content}\n</content>\n"
+
+
+def _strip_code_fence(text: str) -> str:
+    """Some models wrap JSON in ```json ... ``` despite being asked not to."""
+    match = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", text, flags=re.DOTALL)
+    return match.group(1) if match else text
 
 
 def _one_line(value: str) -> str:
