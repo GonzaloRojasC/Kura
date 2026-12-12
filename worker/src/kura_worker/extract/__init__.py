@@ -2,7 +2,10 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..synthesis import Synthesis
 
 
 @dataclass(frozen=True)
@@ -16,3 +19,5 @@ class Extraction:
     content_md: str | None = None
     language: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Filled in by the pipeline after extraction.
+    synthesis: "Synthesis | None" = None

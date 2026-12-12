@@ -43,6 +43,22 @@ retried later, so a stuck download cannot block the worker.
 A video without captions is still saved with its details. Pages that are not
 HTML (PDFs, images) fail with a message for now.
 
+## Summaries, key points and tags
+
+After extraction, `synthesis.py` asks Claude (Haiku) for a summary, up to six
+key points, a few tags and a content type (`tutorial`, `news`, `job_offer`,
+`opinion`, `resource`, `other`). It runs through the Claude Agent SDK with your
+own Claude Code login on this PC, so sign in once with `claude` first. If
+`ANTHROPIC_API_KEY` is set, the SDK uses that key instead (billed per use).
+
+The answer is checked with pydantic. One that does not fit fails the item for
+good with a visible error; a rate limit or an outage is retried later.
+
+Claude runs isolated: no tools, an empty working directory, and none of your
+Claude Code settings, `CLAUDE.md`, hooks, MCP servers or plugins. Saved pages
+may contain text written to steer an AI, so the content is fenced as data and
+the model can only answer.
+
 ## Network safety
 
 Links arrive from the share sheet, so the worker treats them as untrusted.
