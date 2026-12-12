@@ -49,6 +49,12 @@ function SignedInLibrary() {
     let active = true;
     let subscribedBefore = false;
 
+    const failLoad = (id: number, message: string) => {
+      setError(`Could not load your library: ${message}`);
+      // Stop keeping changes for a load that will not finish.
+      setList((current) => (current.loading?.id === id ? { items: current.items, loading: null } : current));
+    };
+
     // Reads the list and the PC status. Runs on open and each time live updates
     // (re)connect, so changes missed while disconnected show up.
     const load = () => {
@@ -59,16 +65,20 @@ function SignedInLibrary() {
         .select(ITEM_COLUMNS)
         .order("created_at", { ascending: false })
         .limit(PAGE_SIZE)
-        .then(({ data, error: loadError }) => {
-          if (!active) return;
-          if (loadError) {
-            setError(`Could not load your library: ${loadError.message}`);
-            setList((current) => (current.loading?.id === id ? { items: current.items, loading: null } : current));
-          } else {
-            setError(null);
-            setList((current) => finishLoad(current, id, data as unknown as LibraryItem[]));
-          }
-        });
+        .then(
+          ({ data, error: loadError }) => {
+            // A newer load replaced this one; only the newest reports.
+            if (!active || id !== loads.current) return;
+            if (loadError) failLoad(id, loadError.message);
+            else {
+              setError(null);
+              setList((current) => finishLoad(current, id, data as unknown as LibraryItem[]));
+            }
+          },
+          (reason: unknown) => {
+            if (active && id === loads.current) failLoad(id, String(reason));
+          },
+        );
       supabase
         .from("worker_heartbeats")
         .select("worker_id,last_seen_at,current_job_id")
