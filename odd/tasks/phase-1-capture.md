@@ -31,7 +31,7 @@ Branch: `feat/phase-1-foundation` · Delivery: ask-on-risk · Runners: `vitest` 
 | T6 | S10 | inline | done | ac13102, 2478588 |
 | T7 | S11 | inline | done | 0e4e848, 1af4a18 |
 | T8 | S12 | inline | done | 93a6ff5, 628de5b |
-| T9 | S13 | inline | pending | — |
+| T9 | S13 | inline | done | c0f120b, cc34e5b |
 
 Route rationale: sequential dependent units; no Writer trigger (no parallel independent units yet).
 
@@ -78,4 +78,7 @@ Route rationale: sequential dependent units; no Writer trigger (no parallel inde
   Checks: worker pytest 113/113, ruff clean; pgTAP 87/87; web unit 83/83, integration 12/12, tsc, lint, build OK. Not applied: searching by meaning or across languages (needs embeddings, later phase); thumbnails still remote (WebP re-hosting pending); heartbeats readable by any signed-in user (single-user app).
   T7 RDD: dependency commit 0e4e848 split out (uv.lock exceeds the review budget); 1af4a18 reviewed (risk, resilience, reliability) → approved, lineage review-0403af018417c4d0; advisory R3-001 (synthesis.py language validator) informational.
   T8 RDD: 93a6ff5..628de5b reviewed (risk, resilience, reliability) → approved, lineage review-c982202505ce02b7. Informational follow-ups: Realtime events that arrive before the first load can be overwritten by it, and a dropped channel does not refetch on reconnect (library.tsx); load and heartbeat errors are partly silent; one error slot is shared by search and retry; concurrent retries of one item are safe (the second gets P0002).
-- Next: T9 deploy (S13).
+- L21 (2026-12-12, T9): Supabase project `kura` (us-east-2) linked; 4 migrations pushed; checked in the cloud: authenticated reads items, anon does not, RLS on, Realtime publishes items and worker_heartbeats, `kura_spanish` present. Sign-ups off, owner user created by the user. Vercel project `kura` (root `web`, env vars added by the user, secret as sensitive); first CLI deploy failed ("Root Directory web does not exist") because it uploaded from `web/` — fixed by deploying from the repo root with a `.vercelignore` that uploads only `web/` (39 files, no worker or .env). Production: https://kura-alpha-seven.vercel.app. Found in production: sign-in fields were black on black in dark mode → inputs follow the theme (verified in dark mode). Worker on the PC connects through the Session pooler (Direct is IPv6-only). E2E by the user: installed PWA on Android, YouTube → Share → More → Kura; item arrived and the worker finished it (title, summary, 6 tags).
+  Risk: item 5 (deploy) — checked by the live probes above; no independent verifier (no code path beyond config and one CSS class).
+  Note: the database password was visible in a screenshot shared in chat; the user chose not to rotate it.
+- Phase 1 complete.

@@ -1,0 +1,8 @@
+# Vercel only needs the web app; never upload secrets or other parts.
+/*
+!/web
+**/.env
+**/.env.*
+**/.vercel
+**/node_modules
+**/.next

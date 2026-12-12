@@ -47,7 +47,7 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
           type="email"
           autoComplete="email"
           required
-          className="rounded border border-zinc-400 px-3 py-2 text-black"
+          className="rounded border border-neutral-600 bg-transparent px-3 py-2"
         />
       </label>
       <label className="flex flex-col gap-1">
@@ -57,7 +57,7 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
           type="password"
           autoComplete="current-password"
           required
-          className="rounded border border-zinc-400 px-3 py-2 text-black"
+          className="rounded border border-neutral-600 bg-transparent px-3 py-2"
         />
       </label>
       {error && (
