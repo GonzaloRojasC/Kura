@@ -153,9 +153,30 @@ updates live (Supabase Realtime) as your PC processes links:
 - **Your PC**: shows whether the worker is running. It counts as off after 90
   seconds without a heartbeat; links saved meanwhile wait in the queue.
 
+## Deploy
+
+Kura runs on a Supabase project, a Vercel project and your PC.
+
+1. **Supabase**: create a project, then from the repo root run
+   `npx supabase login`, `npx supabase link --project-ref <ref>` and
+   `npx supabase db push --remote`. In Authentication, turn off "Allow new
+   users to sign up", create your user with "Auto Confirm User", and set the
+   Site URL to your Vercel URL.
+2. **Vercel**: from the repo root run `npx vercel login` and
+   `npx vercel link`, set Root Directory to `web` in the project settings, add
+   `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and
+   `SUPABASE_SECRET_KEY` (`npx vercel env add`, the secret one with
+   `--sensitive`), then `npx vercel deploy --prod`. `.vercelignore` uploads only
+   `web/`.
+3. **Worker**: put the Supabase **Session pooler** connection string (port
+   5432) in `worker/.env` as `DATABASE_URL`, then run it as in Local setup.
+4. **Phone**: open the site in Chrome, ⋮ → **Install app** (not "Add to home
+   screen"). In apps with their own share menu, such as YouTube, Kura is under
+   **More**.
+
 ## Roadmap
 
-Phase 1 (in progress): capture from Android and the web, YouTube and article
+Phase 1 (done): capture from Android and the web, YouTube and article
 extraction, summaries with the Claude Agent SDK, full-text search. See
 [`odd/tasks/phase-1-capture.md`](odd/tasks/phase-1-capture.md).
 
