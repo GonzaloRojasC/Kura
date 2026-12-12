@@ -50,7 +50,7 @@ npm run dev                # http://localhost:3000
 npm test                   # unit tests
 npm run test:integration   # API tests against the local Supabase stack
 
-# 3. Worker
+# 3. Worker (summaries use your Claude Code login: run `claude` once to sign in)
 cd worker
 uv sync
 uv run --env-file .env kura-worker   # Ctrl+C to stop
@@ -137,6 +137,21 @@ session it sends you to `/login` and saves the link right after you sign in.
 
 You can try the page on a computer too:
 `http://localhost:3000/share?text=https://youtu.be/dQw4w9WgXcQ`.
+
+## Your library
+
+Open Kura and sign in to see everything you saved, newest first. The list
+updates live (Supabase Realtime) as your PC processes links:
+
+- **Status**: waiting for your PC, processing, ready or failed. Failed items
+  show why and have a **Retry** button that queues them again with fresh
+  attempts.
+- **Search**: full-text over titles, tags, summaries and content, ignoring
+  accents and matching word forms (`guardado` finds `guardados`). Web-style
+  operators work: `arroz -receta`, `"exact phrase"`. Searching by meaning, and
+  across languages, comes later with embeddings.
+- **Your PC**: shows whether the worker is running. It counts as off after 90
+  seconds without a heartbeat; links saved meanwhile wait in the queue.
 
 ## Roadmap
 
