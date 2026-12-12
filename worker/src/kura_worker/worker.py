@@ -8,21 +8,23 @@ import psycopg
 
 from . import __version__
 from .config import Settings
-from .queue import ClaimedJob, JobQueue
+from .errors import PermanentJobError
+from .extract import Extraction
+from .queue import ClaimedJob, JobQueue, LeaseLostError
 
 log = logging.getLogger(__name__)
 
 # Errors are shown to the user next to the item; keep them readable.
 MAX_ERROR_LENGTH = 1000
 
-Handler = Callable[[ClaimedJob], None]
+# A handler returns what it extracted (saved on the item), or None.
+Handler = Callable[[ClaimedJob], Extraction | None]
+
+__all__ = ["PermanentJobError", "Worker"]
 
 
-class PermanentJobError(Exception):
-    """Processing can never succeed for this item; do not retry it.
-
-    Its message is shown to the user, so write it for a person.
-    """
+class JobTimeoutError(Exception):
+    """The handler ran past the job time limit."""
 
 
 class Worker:
@@ -50,7 +52,7 @@ class Worker:
         )
         try:
             self._process(job)
-        except psycopg.errors.RaiseException as error:
+        except (psycopg.errors.RaiseException, LeaseLostError) as error:
             # complete_job / fail_job refused: the lease expired (the PC slept, or
             # the worker stalled) and another worker or claim_job took the job over.
             log.warning("job %s is no longer ours, dropping it: %s", job.job_id, error)
@@ -61,7 +63,7 @@ class Worker:
     def _process(self, job: ClaimedJob) -> None:
         worker_id = self._settings.worker_id
         try:
-            self._handler(job)
+            extraction = self._call_handler(job)
         except PermanentJobError as error:
             self._queue.fail(
                 job.job_id, worker_id, _truncate(str(error)), retryable=False
@@ -76,8 +78,38 @@ class Worker:
             )
             log.exception("job %s failed (%s)", job.job_id, status)
         else:
+            if extraction is not None:
+                self._queue.save_extraction(job.job_id, worker_id, extraction)
             self._queue.complete(job.job_id, worker_id)
             log.info("job %s done", job.job_id)
+
+    def _call_handler(self, job: ClaimedJob) -> Extraction | None:
+        """Runs the handler on its own thread so a hung one cannot block the loop.
+
+        Python cannot kill a thread: past the time limit the job is failed and
+        the thread is left to finish on its own; whatever it returns is ignored.
+        """
+        outcome: dict[str, object] = {}
+        finished = threading.Event()
+
+        def target() -> None:
+            try:
+                outcome["result"] = self._handler(job)
+            except Exception as error:  # noqa: BLE001 - re-raised on the loop thread
+                outcome["error"] = error
+            finally:
+                finished.set()
+
+        threading.Thread(
+            target=target, name=f"kura-job-{job.job_id}", daemon=True
+        ).start()
+        if not finished.wait(self._settings.job_timeout):
+            raise JobTimeoutError(
+                f"Processing took longer than {_duration(self._settings.job_timeout)}."
+            )
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("result")
 
     def run(self) -> None:
         """Processes jobs until stop() is called."""
@@ -132,3 +164,10 @@ def _truncate(message: str) -> str:
         if len(message) <= MAX_ERROR_LENGTH
         else message[: MAX_ERROR_LENGTH - 1] + "…"
     )
+
+
+def _duration(seconds: float) -> str:
+    if seconds >= 60 and seconds % 60 == 0:
+        minutes = int(seconds // 60)
+        return f"{minutes} minute" + ("s" if minutes != 1 else "")
+    return f"{seconds:g} seconds"

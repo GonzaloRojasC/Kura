@@ -90,6 +90,7 @@ the secret key and keep it on your PC only.
 | `KURA_WORKER_ID` | Optional. Name shown in heartbeats and job locks; defaults to the computer name |
 | `KURA_POLL_INTERVAL` | Optional. Seconds between queue checks when idle (default `5`; must be positive) |
 | `KURA_HEARTBEAT_INTERVAL` | Optional. Seconds between heartbeats (default `30`; must be positive) |
+| `KURA_JOB_TIMEOUT` | Optional. Seconds a link may take before the worker gives up and retries it later (default `600`; must be positive) |
 
 ## Capture API
 
