@@ -110,6 +110,25 @@ without a video id are rejected with `invalid_url`.
 | 200 | `{ "id", "status", "duplicate": true }` | Already saved; nothing new is queued |
 | 400 | `{ "error": "invalid_body" }` or `{ "error": "invalid_url" }` | Missing or invalid fields |
 | 401 | `{ "error": "missing_token" }` or `{ "error": "invalid_token" }` | No valid session |
+| 503 | `{ "error": "auth_unavailable" }` | Supabase Auth could not be reached; keep the session and retry |
+
+## Share from your phone
+
+Kura is a Progressive Web App. Once installed, it appears in Android's
+"Share" sheet:
+
+1. Open Kura in Chrome on Android (it must be served over HTTPS, so use the
+   deployed site, not `localhost`) and sign in.
+2. Chrome menu → **Install app** (or **Add to Home screen**).
+3. In any app (YouTube, Instagram, the browser…) tap **Share → Kura**. The
+   `/share` page saves the link and tells you if it was already saved.
+
+Many apps send the link inside the shared text instead of the URL field;
+`/share` takes the first `http(s)` link from `url`, `text` or `title`. Without a
+session it sends you to `/login` and saves the link right after you sign in.
+
+You can try the page on a computer too:
+`http://localhost:3000/share?text=https://youtu.be/dQw4w9WgXcQ`.
 
 ## Roadmap
 
