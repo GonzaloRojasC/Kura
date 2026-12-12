@@ -29,5 +29,25 @@ functions from the `job_queue` migration. The API roles cannot call them.
   the worker is on and renews the 15-minute lease of the job in progress. If
   the worker dies, another one takes the job once the lease expires.
 
-Until the extractors land (phase 1, T6) every job fails with "Content
-extraction is not available yet."
+A job that runs longer than `KURA_JOB_TIMEOUT` (10 minutes) is failed and
+retried later, so a stuck download cannot block the worker.
+
+## What gets extracted
+
+| Link | How | Saved on the item |
+|---|---|---|
+| YouTube video (`watch`, `shorts`, `live`, `embed`) | oEmbed for the details, captions with `youtube-transcript-api` (manual before automatic, Spanish, then English, then any) | title, channel, thumbnail, captions as one timestamped paragraph per minute |
+| Any other page | `trafilatura` for the article text and metadata | title, author, date, image, language, text as Markdown |
+| Pages that only serve preview tags (Instagram, TikTok, X…) | the same, falling back to the preview description | title, image, description as the text |
+
+A video without captions is still saved with its details. Pages that are not
+HTML (PDFs, images) fail with a message for now.
+
+## Network safety
+
+Links arrive from the share sheet, so the worker treats them as untrusted.
+`extract/fetch.py` resolves every host and refuses private, loopback,
+link-local and other non-public addresses before connecting, on every
+redirect, and connects to the address it checked. It ignores proxy settings,
+gives up on pages over 5 MB or slower than 60 seconds, and follows at most five
+redirects.

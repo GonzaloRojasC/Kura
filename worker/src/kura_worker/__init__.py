@@ -12,10 +12,17 @@ def main(argv: list[str] | None = None) -> None:
     import logging
     import os
     import signal
+    import warnings
+
+    # urllib3 warns that its optional SOCKS support is missing; Kura uses no proxy.
+    warnings.filterwarnings("ignore", message="SOCKS support")
 
     from .config import Settings
-    from .queue import ClaimedJob, JobQueue
-    from .worker import PermanentJobError, Worker
+    from .extract.fetch import SafeFetcher
+    from .extract.router import ContentExtractor
+    from .extract.youtube import youtube_transcripts
+    from .queue import JobQueue
+    from .worker import Worker
 
     parser = argparse.ArgumentParser(
         prog="kura-worker", description="Process links saved in Kura."
@@ -30,18 +37,16 @@ def main(argv: list[str] | None = None) -> None:
     except ValueError as error:
         parser.exit(2, f"kura-worker: {error}\n")
 
-    def process(job: ClaimedJob) -> None:
-        # Extractors arrive in phase 1, T6; until then items fail with a clear message.
-        raise PermanentJobError("Content extraction is not available yet.")
-
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     queue = JobQueue(settings.database_url)
-    worker = Worker(settings, queue, process)
+    fetcher = SafeFetcher()
+    worker = Worker(settings, queue, ContentExtractor(fetcher, youtube_transcripts()))
     signal.signal(signal.SIGINT, lambda *_: worker.stop())
     signal.signal(signal.SIGTERM, lambda *_: worker.stop())
     try:
         worker.run()
     finally:
+        fetcher.close()
         queue.close()

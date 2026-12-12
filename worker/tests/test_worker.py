@@ -1,9 +1,11 @@
 import threading
 import time
+from datetime import UTC, datetime
 
 import pytest
 
 from kura_worker.config import Settings
+from kura_worker.extract import Extraction
 from kura_worker.queue import JobQueue
 from kura_worker.worker import PermanentJobError, Worker
 
@@ -226,7 +228,108 @@ def test_an_error_message_postgres_cannot_store_still_fails_the_job(
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "soon"])
-@pytest.mark.parametrize("name", ["KURA_POLL_INTERVAL", "KURA_HEARTBEAT_INTERVAL"])
+@pytest.mark.parametrize(
+    "name", ["KURA_POLL_INTERVAL", "KURA_HEARTBEAT_INTERVAL", "KURA_JOB_TIMEOUT"]
+)
 def test_settings_reject_intervals_that_are_not_positive_numbers(name, value):
     with pytest.raises(ValueError, match=name):
         Settings.from_env({"DATABASE_URL": "postgresql://example/db", name: value})
+
+
+def test_settings_read_the_job_time_limit():
+    env = {"DATABASE_URL": "postgresql://example/db", "KURA_WORKER_ID": "pc"}
+
+    assert Settings.from_env(env).job_timeout == 600.0
+    assert Settings.from_env({**env, "KURA_JOB_TIMEOUT": "90"}).job_timeout == 90.0
+
+
+def item_fields(db, item_id) -> dict:
+    row = db.execute(
+        """select title, author, published_at, thumbnail_url, content_md, language,
+                  metadata, status
+             from public.items where id = %s""",
+        (item_id,),
+    ).fetchone()
+    names = ("title", "author", "published_at", "thumbnail_url", "content_md")
+    names += ("language", "metadata", "status")
+    return dict(zip(names, row, strict=True))
+
+
+def test_the_extraction_returned_by_the_handler_is_saved_on_the_item(
+    database_url, db, capture, worker_id
+):
+    item_id = capture("https://example.com/worker-extraction")
+    published = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
+
+    def handler(job):
+        return Extraction(
+            title="A title",
+            author="Someone",
+            published_at=published,
+            thumbnail_url="https://example.com/thumb.jpg",
+            content_md="# Heading\n\nBody\x00 text",
+            language="es",
+            metadata={"site_name": "Example\x00"},
+        )
+
+    Worker(
+        make_settings(database_url, worker_id), JobQueue(database_url), handler
+    ).run_once()
+
+    assert item_fields(db, item_id) == {
+        "title": "A title",
+        "author": "Someone",
+        "published_at": published,
+        "thumbnail_url": "https://example.com/thumb.jpg",
+        "content_md": "# Heading\n\nBody text",
+        "language": "es",
+        "metadata": {"site_name": "Example"},
+        "status": "done",
+    }
+
+
+def test_an_extraction_for_a_job_that_is_no_longer_ours_is_not_saved(
+    database_url, db, capture, worker_id
+):
+    item_id = capture("https://example.com/worker-extraction-stolen")
+
+    def handler(job):
+        db.execute(
+            "update public.jobs set locked_by = 'someone-else' where id = %s",
+            (job.job_id,),
+        )
+        return Extraction(title="Should not be saved")
+
+    worked = Worker(
+        make_settings(database_url, worker_id), JobQueue(database_url), handler
+    ).run_once()
+
+    assert worked is True
+    assert item_fields(db, item_id)["title"] is None
+
+
+def test_a_job_that_runs_too_long_is_given_up_and_retried_later(
+    database_url, db, capture, worker_id
+):
+    item_id = capture("https://example.com/worker-hangs")
+    release = threading.Event()
+
+    def handler(job):
+        release.wait(10)  # an extractor stuck on a network call
+
+    worker = Worker(
+        make_settings(database_url, worker_id, job_timeout=0.3),
+        JobQueue(database_url),
+        handler,
+    )
+    try:
+        started = time.monotonic()
+        worker.run_once()
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+
+    row = job_row(db, item_id)
+    assert elapsed < 5
+    assert (row["status"], row["item_status"]) == ("queued", "pending")
+    assert "took longer than" in row["item_error"]

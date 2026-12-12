@@ -15,6 +15,8 @@ class Settings:
     poll_interval: float = 5.0
     # Seconds between heartbeats. Must stay well under the 15-minute job lease.
     heartbeat_interval: float = 30.0
+    # Seconds a job may run before the worker gives up on it and retries later.
+    job_timeout: float = 600.0
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
@@ -30,6 +32,7 @@ class Settings:
             heartbeat_interval=_seconds(
                 env, "KURA_HEARTBEAT_INTERVAL", cls.heartbeat_interval
             ),
+            job_timeout=_seconds(env, "KURA_JOB_TIMEOUT", cls.job_timeout),
         )
 
 

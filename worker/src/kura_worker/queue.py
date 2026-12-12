@@ -6,6 +6,13 @@ from dataclasses import dataclass
 from typing import Literal
 
 import psycopg
+from psycopg.types.json import Jsonb
+
+from .extract import Extraction
+
+
+class LeaseLostError(Exception):
+    """The job was taken over (its lease expired), so its results are dropped."""
 
 
 @dataclass(frozen=True)
@@ -51,6 +58,40 @@ class JobQueue:
         assert row is not None
         return row[0]
 
+    def save_extraction(
+        self, job_id: int, worker_id: str, extraction: Extraction
+    ) -> None:
+        """Writes the extraction onto the job's item, only while the job is ours.
+
+        Running it again overwrites the same columns, so a retried job is safe.
+        """
+        e = extraction
+        row = self._fetchone(
+            """update public.items as i
+                  set title = %s, author = %s, published_at = %s, thumbnail_url = %s,
+                      content_md = %s, language = %s,
+                      metadata = i.metadata || %s, updated_at = now()
+                 from public.jobs as j
+                where j.id = %s and j.item_id = i.id
+                  and j.status = 'running' and j.locked_by = %s
+            returning i.id""",
+            (
+                _clean(e.title),
+                _clean(e.author),
+                e.published_at,
+                _clean(e.thumbnail_url),
+                _clean(e.content_md),
+                _clean(e.language),
+                Jsonb(_clean(e.metadata)),
+                job_id,
+                worker_id,
+            ),
+        )
+        if row is None:
+            raise LeaseLostError(
+                f"job {job_id} is not running under worker {worker_id}"
+            )
+
     def heartbeat(self, worker_id: str, version: str, job_id: int | None) -> None:
         self._fetchone(
             "select public.worker_heartbeat(%s, %s, %s)", (worker_id, version, job_id)
@@ -74,3 +115,14 @@ class JobQueue:
                 self._conn.close()
                 self._conn = None
                 raise
+
+
+def _clean(value):
+    """Postgres text and jsonb cannot hold NUL characters; drop them."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {_clean(k): _clean(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clean(v) for v in value]
+    return value
