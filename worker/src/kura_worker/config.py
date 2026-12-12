@@ -1,5 +1,6 @@
 """Worker settings, read from environment variables."""
 
+import math
 import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -25,8 +26,22 @@ class Settings:
         return cls(
             database_url=database_url,
             worker_id=env.get("KURA_WORKER_ID") or socket.gethostname(),
-            poll_interval=float(env.get("KURA_POLL_INTERVAL", cls.poll_interval)),
-            heartbeat_interval=float(
-                env.get("KURA_HEARTBEAT_INTERVAL", cls.heartbeat_interval)
+            poll_interval=_seconds(env, "KURA_POLL_INTERVAL", cls.poll_interval),
+            heartbeat_interval=_seconds(
+                env, "KURA_HEARTBEAT_INTERVAL", cls.heartbeat_interval
             ),
         )
+
+
+def _seconds(env: Mapping[str, str], name: str, default: float) -> float:
+    """A positive, finite number of seconds; zero would make the loops spin."""
+    raw = env.get(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be a positive number of seconds, got {raw!r}")
+    return value

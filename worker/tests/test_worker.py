@@ -223,3 +223,10 @@ def test_an_error_message_postgres_cannot_store_still_fails_the_job(
 
     row = job_row(db, item_id)
     assert (row["status"], row["item_error"]) == ("queued", "RuntimeError: badbyte")
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "soon"])
+@pytest.mark.parametrize("name", ["KURA_POLL_INTERVAL", "KURA_HEARTBEAT_INTERVAL"])
+def test_settings_reject_intervals_that_are_not_positive_numbers(name, value):
+    with pytest.raises(ValueError, match=name):
+        Settings.from_env({"DATABASE_URL": "postgresql://example/db", name: value})

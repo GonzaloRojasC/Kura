@@ -80,12 +80,16 @@ visitors see nothing.
 
 `worker/.env`:
 
+`DATABASE_URL` connects as the database owner (`postgres`): the queue functions
+are closed to the API roles, so only this connection can run them. Treat it like
+the secret key and keep it on your PC only.
+
 | Variable | Value |
 |---|---|
 | `DATABASE_URL` | Postgres connection string (local: `postgresql://postgres:postgres@127.0.0.1:54322/postgres`) |
 | `KURA_WORKER_ID` | Optional. Name shown in heartbeats and job locks; defaults to the computer name |
-| `KURA_POLL_INTERVAL` | Optional. Seconds between queue checks when idle (default `5`) |
-| `KURA_HEARTBEAT_INTERVAL` | Optional. Seconds between heartbeats (default `30`) |
+| `KURA_POLL_INTERVAL` | Optional. Seconds between queue checks when idle (default `5`; must be positive) |
+| `KURA_HEARTBEAT_INTERVAL` | Optional. Seconds between heartbeats (default `30`; must be positive) |
 
 ## Capture API
 
