@@ -75,14 +75,21 @@ export function ShareCapture({
   useEffect(() => {
     if (!sharedUrl) return;
     let active = true;
-    captures.get(sharedUrl).then((outcome) => {
-      if (!active) return;
-      if (outcome.kind === "login") {
-        router.replace(`/login?next=${encodeURIComponent(returnPath)}`);
-      } else {
-        setState(outcome);
-      }
-    });
+    captures.get(sharedUrl).then(
+      (outcome) => {
+        if (!active) return;
+        if (outcome.kind === "login") {
+          router.replace(`/login?next=${encodeURIComponent(returnPath)}`);
+        } else {
+          setState(outcome);
+        }
+      },
+      (cause: unknown) => {
+        // Missing configuration or a failing session read: show the retry button.
+        console.error("capture failed", cause);
+        if (active) setState({ kind: "error" });
+      },
+    );
     return () => {
       active = false;
     };
