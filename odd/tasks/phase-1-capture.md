@@ -25,7 +25,7 @@ Branch: `feat/phase-1-foundation` · Delivery: ask-on-risk · Runners: `vitest` 
 |----|-------|-------|--------|--------|
 | T1 | S5 | inline | done | c3a148c, 4ef0ed2 |
 | T2 | S6 | inline | done | bbb5264 |
-| T3 | S7 | inline | done | (see L11) |
+| T3 | S7 | inline | done | 1ce1037, b25e9f4 |
 | T4 | S8 | inline | pending | — |
 | T5 | S9 | inline | pending | — |
 | T6 | S10 | inline | pending | — |
@@ -53,4 +53,5 @@ Route rationale: sequential dependent units; no Writer trigger (no parallel inde
 - L11 (2026-12-12, T3): user: "Sí, subí y seguí" (pushed T2, started T3). Read Next 16.5 route.md: Web Request/Response handlers, Node runtime default. Added `@supabase/supabase-js`, `vitest` (needed `@types/node@^22`, matches Node 22). RED→GREEN in three slices: `normalizeUrl` (unit), `public.capture_item(owner, url, canonical, source, captured_from)` SQL function (insert item + job in one transaction, `on conflict do nothing` → duplicate; execute revoked from anon/authenticated, granted to service_role), `POST /api/capture` (Bearer token → `auth.getUser`, then RPC with the secret key; 201/200 duplicate/400/401).
   Risk: item 2 (auth, service-role writes) → independent verifier: S7 MET, no blockers (10 parallel captures → one item/one job; RPC denied to anon 401 and user JWT 403). Applied advisories with RED→GREEN tests: reject control characters/NUL and lone surrogates (were 500), URLs > 2048 chars, embedded credentials, `youtu.be` without id; only youtube.com/m.youtube.com/youtu.be are rewritten to www (music.youtube.com kept). Not applied: distinguishing Auth outages (503) from invalid tokens, and fragment stripping — noted for later.
   Checks: unit 35/35, integration 10/10 (`npm run test:integration`, creates and deletes its own user), DB 38/38, lint clean, build OK. `npm test` excludes integration tests so it runs without Docker.
+- L12 (2026-12-12, T3 review): commits 1ce1037 (normalizeUrl + vitest) and b25e9f4 (capture_item + /api/capture). RDD: slice bbb5264..HEAD and 819749f..HEAD both stop with `lens_context_budget_exceeded` (package-lock.json diff is over the reviewer budget and cannot be split from package.json), so 1ce1037 has no RDD receipt; covered by the independent verifier and 35 unit tests. b25e9f4 reviewed alone (escalate item 2, lenses risk+reliability, consent granted): approved, acknowledged, lineage review-f9325b132112603b. Advisories (informational): R1-001 raw `url` is stored trimmed while normalizeUrl trims internally — consistent, no action; R3-001 an Auth outage in `getUser` is reported as 401 `invalid_token` — deferred (already noted in L11), revisit before the share target relies on 401 to drop sessions.
 - Next: T4 PWA with Web Share Target (S8).
