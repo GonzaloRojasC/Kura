@@ -1,3 +1,5 @@
+import { isAuthRetryableFetchError, type AuthError } from "@supabase/supabase-js";
+
 import { InvalidUrlError, normalizeUrl } from "@/lib/capture/normalize-url";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -17,7 +19,7 @@ interface CaptureRow {
  * `{ "url": string, "capturedFrom"?: "android" | "ios" | "extension" | "web" }`.
  * Responses: 201 new item, 200 already saved (`duplicate: true`),
  * 400 invalid body or URL (see normalizeUrl for the URL rules),
- * 401 missing or invalid session.
+ * 401 missing or invalid session, 503 Supabase Auth unreachable.
  */
 export async function POST(request: Request): Promise<Response> {
   const token = readBearerToken(request.headers.get("authorization"));
@@ -27,6 +29,11 @@ export async function POST(request: Request): Promise<Response> {
 
   const admin = createAdminClient();
   const { data: auth, error: authError } = await admin.auth.getUser(token);
+  if (authError && isAuthUnavailable(authError)) {
+    // Not the client's fault: it must keep its session and retry later.
+    console.error("auth.getUser failed", authError);
+    return error(503, "auth_unavailable");
+  }
   if (authError || !auth.user) {
     return error(401, "invalid_token");
   }
@@ -63,6 +70,15 @@ export async function POST(request: Request): Promise<Response> {
     { id: row.item_id, status: row.item_status, duplicate: row.duplicate },
     { status: row.duplicate ? 200 : 201 },
   );
+}
+
+/**
+ * Network failures, rate limiting (429) and 5xx answers mean Auth could not
+ * check the token, not that the token is bad.
+ */
+function isAuthUnavailable(authError: AuthError): boolean {
+  const status = authError.status ?? 0;
+  return isAuthRetryableFetchError(authError) || status === 429 || status >= 500;
 }
 
 function readBearerToken(header: string | null): string | null {

@@ -69,6 +69,38 @@ describe("POST /api/capture", () => {
       expect(response.status).toBe(401);
       expect(await response.json()).toEqual({ error: "invalid_token" });
     });
+
+    it("answers 503 instead of 401 when Supabase Auth rate-limits the check", async () => {
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes("/auth/v1/user")) {
+          return Response.json({ code: 429, msg: "rate limited" }, { status: 429 });
+        }
+        return realFetch(input, init);
+      }) as typeof fetch;
+      try {
+        const response = await capture({ url: "https://example.com/a" });
+
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ error: "auth_unavailable" });
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+    });
+
+    it("answers 503 instead of 401 when Supabase Auth cannot be reached", async () => {
+      const realUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      // Nothing listens on port 9: the session cannot be checked at all.
+      process.env.NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:9";
+      try {
+        const response = await capture({ url: "https://example.com/a" });
+
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ error: "auth_unavailable" });
+      } finally {
+        process.env.NEXT_PUBLIC_SUPABASE_URL = realUrl;
+      }
+    });
   });
 
   describe("validation", () => {
