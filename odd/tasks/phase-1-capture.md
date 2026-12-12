@@ -24,7 +24,7 @@ Branch: `feat/phase-1-foundation` · Delivery: ask-on-risk · Runners: `vitest` 
 | ID | Specs | Route | Status | Commit |
 |----|-------|-------|--------|--------|
 | T1 | S5 | inline | done | c3a148c, 4ef0ed2 |
-| T2 | S6 | inline | pending | — |
+| T2 | S6 | inline | done | bbb5264 |
 | T3 | S7 | inline | pending | — |
 | T4 | S8 | inline | pending | — |
 | T5 | S9 | inline | pending | — |
@@ -46,4 +46,8 @@ Route rationale: sequential dependent units; no Writer trigger (no parallel inde
 - L6 (2026-12-10): user opened Docker Desktop and asked to stop unused containers. Stopped (not removed) `blueflow-lab-suricata-1`, `-victim-1`, `-attacker-1` (restart policy unless-stopped, so they stay down). First `npx supabase start` paused at user request mid image pull (9 Supabase images cached, no containers created); CLI process stopped. User: "t2 lo dejamos pa despues".
 - L7 (2026-12-11): `npx supabase start` completed. `supabase_vector` (log collector) went unhealthy (cannot read the Docker socket on Windows); disabled `analytics` in `supabase/config.jsonc`. After restart: 10 containers, 0 unhealthy; Auth health 200, Studio 200, Postgres 17.12 answers, `vector` extension available. T1 closed. The CLI again offered the experimental local stack; not applied.
 - L8 (RDD): 4ef0ed2 assessed vs c3a148c: medium, under_budget, no review (pending slice c3a148c..4ef0ed2).
-- Next: T2 schema (S6), when the user resumes it. Before T2, start Docker Desktop and `npx supabase start`.
+- L9 (2026-12-12, T2): user confirmed `main` as GitHub default branch and resumed T2. RED: pgTAP suite failed (no tables). Migration `20261212045834_initial_schema.sql`: `items`, `jobs`, `kura_spanish` text search config (unaccent + spanish_stem), fts trigger, owner RLS, `auth.enable_signup=false`. GREEN 22/22. Sign-up check first succeeded because `db reset` does not restart Auth; after `supabase stop/start` POST /auth/v1/signup → 422 `signup_disabled`.
+  Risk: item 2 (security: RLS and auth config) → independent verifier: S6 PASS, no blockers. Applied advisories in one correction batch with RED→GREEN tests: revoked default client grants (TRUNCATE bypasses RLS; anon had it), fts trigger now fires on every write (client could persist a tampered vector), composite FK `jobs(item_id, owner_id) → items(id, owner_id)`. Anon reads now raise 42501 (REST 401) instead of returning `[]`. Suite 28/28 PASS.
+  Deferred to T8: add `items`/`jobs` to the `supabase_realtime` publication (verifier advisory 4). Note: `edge_runtime` container exits after Docker Desktop restarts; unused in phase 1.
+- L10 (RDD, T2): `bbb5264` assessed vs 57edc54 with `--escalate-item 2` → high, review due. User granted consent ("Review this change"). Lenses: review-risk (no findings) and review-reliability (one SUGGESTION, R3-001: T2 commit placeholder in this table — fixed here). State approved; acknowledged with `review acknowledge-approved`, authority burned (lineage review-3cd032428dba952f). Reviewed boundary advances to bbb5264.
+- Next: T3 capture endpoint (S7).

@@ -40,6 +40,8 @@ Worker on your PC (Python): extract → transcribe → summarize → embed
 # 1. Database (needs Docker running)
 npx supabase start
 npx supabase status        # prints the local URL and keys
+npx supabase db reset      # rebuilds the schema from supabase/migrations
+npx supabase test db       # runs the pgTAP tests in supabase/tests
 
 # 2. Web app
 cd web
@@ -52,6 +54,17 @@ uv sync
 uv run kura-worker
 uv run pytest
 ```
+
+### Your account
+
+Kura is single-user, so public sign-ups are disabled. Create your account once:
+
+- Local: open Studio at http://127.0.0.1:54323 → Authentication → Add user.
+- Hosted: in the Supabase dashboard, add the user under Authentication, and
+  turn off "Allow new users to sign up" in the Auth settings.
+
+Row level security makes every row visible only to its owner, and anonymous
+visitors see nothing.
 
 ### Environment variables
 
