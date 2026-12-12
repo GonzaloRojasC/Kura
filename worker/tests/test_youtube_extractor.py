@@ -8,7 +8,7 @@ from youtube_transcript_api import (
 )
 
 from kura_worker.errors import PermanentJobError
-from kura_worker.extract.fetch import FetchedPage, HttpStatusError
+from kura_worker.extract.fetch import FetchedPage, HttpStatusError, TransientHttpError
 from kura_worker.extract.youtube import extract_youtube, oembed_url, video_id
 
 from .fakes import FakeFetcher, fixture_bytes, html_page
@@ -172,3 +172,14 @@ def test_a_private_video_whose_watch_page_has_no_details_fails_for_good():
 
     with pytest.raises(PermanentJobError, match="private or no longer available"):
         extract_youtube(WATCH, fetcher, FakeTranscripts([SPANISH]))
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_youtube_being_busy_or_down_is_retried_later(status):
+    fetcher = FakeFetcher({})
+    fetcher.errors = {oembed_url(WATCH): TransientHttpError(status)}
+
+    with pytest.raises(TransientHttpError) as error:
+        extract_youtube(WATCH, fetcher, FakeTranscripts([SPANISH]))
+
+    assert not isinstance(error.value, PermanentJobError)
