@@ -1,15 +1,10 @@
 "use client";
 
 import type { Session } from "@supabase/supabase-js";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import {
-  applyItemChange,
-  applyItemChangeToResults,
-  ITEM_COLUMNS,
-  type ItemChange,
-  type LibraryItem,
-} from "@/lib/library/items";
+import { applyItemChangeToResults, ITEM_COLUMNS, type ItemChange, type LibraryItem } from "@/lib/library/items";
+import { finishLoad, receiveChange, startLoad, type LiveList } from "@/lib/library/live-list";
 import { workerStatus, type Heartbeat } from "@/lib/library/worker-status";
 import { getBrowserClient } from "@/lib/supabase/browser";
 
@@ -36,7 +31,8 @@ export function Library() {
 }
 
 function SignedInLibrary() {
-  const [items, setItems] = useState<LibraryItem[]>([]);
+  const [list, setList] = useState<LiveList>({ items: [], loading: null });
+  const loads = useRef(0);
   const [heartbeats, setHeartbeats] = useState<Heartbeat[]>([]);
   const [now, setNow] = useState(() => new Date());
   const [query, setQuery] = useState("");
@@ -44,31 +40,57 @@ function SignedInLibrary() {
   const [search, setSearch] = useState<{ query: string; items: LibraryItem[] } | null>(null);
   const [retrying, setRetrying] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  // Bumped after a reconnect so an open search runs again.
+  const [reconnects, setReconnects] = useState(0);
 
   useEffect(() => {
     const supabase = getBrowserClient();
     let active = true;
+    let subscribedBefore = false;
 
-    supabase
-      .from("items")
-      .select(ITEM_COLUMNS)
-      .order("created_at", { ascending: false })
-      .limit(PAGE_SIZE)
-      .then(({ data, error: loadError }) => {
-        if (!active) return;
-        if (loadError) setError(`Could not load your library: ${loadError.message}`);
-        else setItems(data as unknown as LibraryItem[]);
-      });
-    supabase
-      .from("worker_heartbeats")
-      .select("worker_id,last_seen_at,current_job_id")
-      .then(({ data }) => active && data && setHeartbeats(data));
+    const failLoad = (id: number, message: string) => {
+      setError(`Could not load your library: ${message}`);
+      // Stop keeping changes for a load that will not finish.
+      setList((current) => (current.loading?.id === id ? { items: current.items, loading: null } : current));
+    };
 
+    // Reads the list and the PC status. Runs on open and each time live updates
+    // (re)connect, so changes missed while disconnected show up.
+    const load = () => {
+      const id = ++loads.current;
+      setList((current) => startLoad(current, id));
+      supabase
+        .from("items")
+        .select(ITEM_COLUMNS)
+        .order("created_at", { ascending: false })
+        .limit(PAGE_SIZE)
+        .then(
+          ({ data, error: loadError }) => {
+            // A newer load replaced this one; only the newest reports.
+            if (!active || id !== loads.current) return;
+            if (loadError) failLoad(id, loadError.message);
+            else {
+              setError(null);
+              setList((current) => finishLoad(current, id, data as unknown as LibraryItem[]));
+            }
+          },
+          (reason: unknown) => {
+            if (active && id === loads.current) failLoad(id, String(reason));
+          },
+        );
+      supabase
+        .from("worker_heartbeats")
+        .select("worker_id,last_seen_at,current_job_id")
+        .then(({ data }) => active && data && setHeartbeats(data));
+    };
+
+    load();
     const channel = supabase
       .channel("library")
       .on("postgres_changes", { event: "*", schema: "public", table: "items" }, (payload) => {
         const change = payload as unknown as ItemChange;
-        setItems((current) => applyItemChange(current, change));
+        setList((current) => receiveChange(current, change));
         // Search results show the same items; keep them live too.
         setSearch((current) => current && { ...current, items: applyItemChangeToResults(current.items, change) });
       })
@@ -78,8 +100,15 @@ function SignedInLibrary() {
         setHeartbeats((current) => [...current.filter((b) => b.worker_id !== beat.worker_id), beat]);
       })
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          setError("Live updates stopped; reload the page to see new changes.");
+        if (!active) return;
+        if (status === "SUBSCRIBED") {
+          setLiveError(null);
+          // Changes before this point were not sent to us: read the list again.
+          load();
+          if (subscribedBefore) setReconnects((count) => count + 1);
+          subscribedBefore = true;
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setLiveError("Live updates paused; reconnecting…");
         }
       });
 
@@ -111,7 +140,7 @@ function SignedInLibrary() {
       active = false;
       clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, reconnects]);
 
   const retry = useCallback(async (id: string) => {
     setRetrying((current) => new Set(current).add(id));
@@ -125,7 +154,7 @@ function SignedInLibrary() {
   }, []);
 
   const searching = query.trim() !== "";
-  const shown = searching && search ? search.items : items;
+  const shown = searching && search ? search.items : list.items;
   return (
     <section className="flex flex-col gap-3">
       <WorkerBadge status={workerStatus(heartbeats, now)} />
@@ -140,6 +169,11 @@ function SignedInLibrary() {
       {error && (
         <p role="alert" className="text-sm text-red-400">
           {error}
+        </p>
+      )}
+      {liveError && (
+        <p role="status" className="text-sm text-amber-400">
+          {liveError}
         </p>
       )}
       {shown.length === 0 ? (
