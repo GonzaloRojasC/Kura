@@ -8,7 +8,11 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "httpx>=0.29.0",
     "psycopg[binary]>=3.3.10",
+    "requests>=2.34.2",
+    "trafilatura>=2.4.0",
+    "youtube-transcript-api>=1.2.6",
 ]
 
 [project.scripts]
@@ -22,4 +26,10 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.7",
+]
+
+[tool.pytest.ini_options]
+filterwarnings = [
+    # trafilatura pulls in urllib3, which warns that its optional SOCKS support is missing.
+    "ignore:SOCKS support:urllib3.exceptions.DependencyWarning",
 ]
