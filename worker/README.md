@@ -59,6 +59,27 @@ Claude Code settings, `CLAUDE.md`, hooks, MCP servers or plugins. Saved pages
 may contain text written to steer an AI, so the content is fenced as data and
 the model can only answer.
 
+### Free models first (optional)
+
+To spend less of your Claude usage, the worker can first ask any chat API in
+the OpenAI format, such as a local [OmniRoute](https://github.com/diegosouzapw/OmniRoute)
+that rotates free models. Add to `worker/.env`:
+
+| Variable | Example | Meaning |
+|---|---|---|
+| `KURA_LLM_BASE_URL` | `http://127.0.0.1:<port>/v1` | The API's address, up to `/v1` |
+| `KURA_LLM_MODEL` | `free-combo` | The model or combo name to ask for |
+| `KURA_LLM_API_KEY` | | Its key, if it needs one |
+| `KURA_LLM_TIMEOUT` | `60` | Seconds to wait before falling back |
+
+The same prompt, the same fence and the same pydantic check apply. Any failure
+(the API is off, a rate limit, an answer that does not fit) falls back to Claude
+for that item, and the log says why. Each item records who wrote its summary in
+`metadata.synthesized_by` (`openai-compatible:<model>` or `claude:haiku`).
+
+If you run OmniRoute, keep it listening on `127.0.0.1` only, so nobody on your
+network can use your provider keys through it.
+
 ## Network safety
 
 Links arrive from the share sheet, so the worker treats them as untrusted.

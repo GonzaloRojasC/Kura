@@ -23,7 +23,11 @@ def main(argv: list[str] | None = None) -> None:
     from .extract.youtube import youtube_transcripts
     from .pipeline import Pipeline
     from .queue import JobQueue
-    from .synthesis import AgentSdkSynthesizer
+    from .synthesis import (
+        AgentSdkSynthesizer,
+        FallbackSynthesizer,
+        OpenAICompatibleSynthesizer,
+    )
     from .worker import Worker
 
     parser = argparse.ArgumentParser(
@@ -44,8 +48,22 @@ def main(argv: list[str] | None = None) -> None:
     )
     queue = JobQueue(settings.database_url)
     fetcher = SafeFetcher()
+    writers = []
+    if settings.llm_base_url and settings.llm_model:
+        writers.append(
+            OpenAICompatibleSynthesizer(
+                base_url=settings.llm_base_url,
+                api_key=settings.llm_api_key,
+                model=settings.llm_model,
+                timeout=settings.llm_timeout,
+            )
+        )
+        logging.getLogger(__name__).info(
+            "Summaries try %s first, then Claude", settings.llm_model
+        )
+    writers.append(AgentSdkSynthesizer())
     handler = Pipeline(
-        ContentExtractor(fetcher, youtube_transcripts()), AgentSdkSynthesizer()
+        ContentExtractor(fetcher, youtube_transcripts()), FallbackSynthesizer(writers)
     )
     worker = Worker(settings, queue, handler)
     signal.signal(signal.SIGINT, lambda *_: worker.stop())

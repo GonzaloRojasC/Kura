@@ -74,6 +74,7 @@ def test_a_valid_answer_becomes_a_clean_synthesis():
         tags=["productividad", "organización", "enlaces-guardados"],
         content_type="tutorial",
         language="es",
+        provider="claude:haiku",
     )
 
 
@@ -203,3 +204,7 @@ def test_content_cannot_close_the_fence_early(closing):
     prompt = fake.calls[0]["prompt"]
     assert prompt.lower().count("</content") == 1
     assert prompt.rstrip().endswith("</content>")
+
+
+def test_the_provider_field_is_not_asked_of_the_model():
+    assert "provider" not in Synthesis.model_json_schema()["properties"]

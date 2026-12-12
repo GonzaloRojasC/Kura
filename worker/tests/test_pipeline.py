@@ -5,7 +5,11 @@ from kura_worker.synthesis import Synthesis
 from .test_router import job
 
 SYNTHESIS = Synthesis(
-    summary="A summary.", key_points=[], tags=["tag"], content_type="other"
+    summary="A summary.",
+    key_points=[],
+    tags=["tag"],
+    content_type="other",
+    provider="openai-compatible:free-combo",
 )
 
 
@@ -28,3 +32,15 @@ def test_the_pipeline_extracts_then_synthesizes_what_it_extracted():
     assert synthesizer.seen == [("https://example.com/a", extraction)]
     assert result.title == "Title"
     assert result.synthesis == SYNTHESIS
+
+
+def test_the_item_records_which_provider_wrote_the_summary():
+    extraction = Extraction(title="Title", metadata={"site_name": "Site"})
+    pipeline = Pipeline(lambda claimed: extraction, FakeSynthesizer())
+
+    result = pipeline(job("article", "https://example.com/a"))
+
+    assert result.metadata == {
+        "site_name": "Site",
+        "synthesized_by": "openai-compatible:free-combo",
+    }

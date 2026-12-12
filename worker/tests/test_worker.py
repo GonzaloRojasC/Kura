@@ -370,3 +370,42 @@ def test_the_synthesis_is_saved_with_the_extraction(
         "es",
         "done",
     )
+
+
+def test_the_free_provider_is_optional():
+    settings = Settings.from_env({"DATABASE_URL": "postgresql://example/db"})
+
+    assert settings.llm_base_url is None
+
+
+def test_the_free_provider_is_read_from_the_environment():
+    settings = Settings.from_env(
+        {
+            "DATABASE_URL": "postgresql://example/db",
+            "KURA_LLM_BASE_URL": "http://127.0.0.1:20128/v1",
+            "KURA_LLM_API_KEY": "sk-local-secret",
+            "KURA_LLM_MODEL": "free-combo",
+        }
+    )
+
+    assert settings.llm_base_url == "http://127.0.0.1:20128/v1"
+    assert settings.llm_api_key == "sk-local-secret"
+    assert settings.llm_model == "free-combo"
+    assert settings.llm_timeout == 60.0
+    assert "sk-local-secret" not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ({"KURA_LLM_BASE_URL": "http://127.0.0.1:20128/v1"}, "KURA_LLM_MODEL"),
+        ({"KURA_LLM_MODEL": "free-combo"}, "KURA_LLM_BASE_URL"),
+        (
+            {"KURA_LLM_BASE_URL": "127.0.0.1:20128", "KURA_LLM_MODEL": "m"},
+            "KURA_LLM_BASE_URL",
+        ),
+    ],
+)
+def test_an_incomplete_free_provider_is_refused(extra, message):
+    with pytest.raises(ValueError, match=message):
+        Settings.from_env({"DATABASE_URL": "postgresql://example/db", **extra})
