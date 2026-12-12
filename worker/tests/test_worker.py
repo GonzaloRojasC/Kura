@@ -7,6 +7,7 @@ import pytest
 from kura_worker.config import Settings
 from kura_worker.extract import Extraction
 from kura_worker.queue import JobQueue
+from kura_worker.synthesis import Synthesis
 from kura_worker.worker import PermanentJobError, Worker
 
 from .conftest import job_row
@@ -333,3 +334,39 @@ def test_a_job_that_runs_too_long_is_given_up_and_retried_later(
     assert elapsed < 5
     assert (row["status"], row["item_status"]) == ("queued", "pending")
     assert "took longer than" in row["item_error"]
+
+
+def test_the_synthesis_is_saved_with_the_extraction(
+    database_url, db, capture, worker_id
+):
+    item_id = capture("https://example.com/worker-synthesis")
+
+    def handler(job):
+        return Extraction(
+            title="T",
+            synthesis=Synthesis(
+                summary="Short summary.",
+                key_points=["One.", "Two."],
+                tags=["cocina", "arroz"],
+                content_type="tutorial",
+                language="es",
+            ),
+        )
+
+    Worker(
+        make_settings(database_url, worker_id), JobQueue(database_url), handler
+    ).run_once()
+
+    row = db.execute(
+        "select summary, key_points, tags, content_type, language, status"
+        " from public.items where id = %s",
+        (item_id,),
+    ).fetchone()
+    assert row == (
+        "Short summary.",
+        ["One.", "Two."],
+        ["cocina", "arroz"],
+        "tutorial",
+        "es",
+        "done",
+    )

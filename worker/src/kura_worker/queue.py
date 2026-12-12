@@ -66,11 +66,26 @@ class JobQueue:
         Running it again overwrites the same columns, so a retried job is safe.
         """
         e = extraction
+        s = e.synthesis
+        synthesis_columns = ""
+        synthesis_params: tuple = ()
+        if s is not None:
+            synthesis_columns = (
+                ", summary = %s, key_points = %s, tags = %s, content_type = %s"
+            )
+            synthesis_params = (
+                _clean(s.summary),
+                Jsonb(_clean(s.key_points)),
+                _clean(s.tags),
+                s.content_type,
+            )
+        language = e.language or (s.language if s is not None else None)
         row = self._fetchone(
-            """update public.items as i
+            f"""update public.items as i
                   set title = %s, author = %s, published_at = %s, thumbnail_url = %s,
                       content_md = %s, language = %s,
                       metadata = i.metadata || %s, updated_at = now()
+                      {synthesis_columns}
                  from public.jobs as j
                 where j.id = %s and j.item_id = i.id
                   and j.status = 'running' and j.locked_by = %s
@@ -81,8 +96,9 @@ class JobQueue:
                 e.published_at,
                 _clean(e.thumbnail_url),
                 _clean(e.content_md),
-                _clean(e.language),
+                _clean(language),
                 Jsonb(_clean(e.metadata)),
+                *synthesis_params,
                 job_id,
                 worker_id,
             ),

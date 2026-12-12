@@ -21,7 +21,9 @@ def main(argv: list[str] | None = None) -> None:
     from .extract.fetch import SafeFetcher
     from .extract.router import ContentExtractor
     from .extract.youtube import youtube_transcripts
+    from .pipeline import Pipeline
     from .queue import JobQueue
+    from .synthesis import AgentSdkSynthesizer
     from .worker import Worker
 
     parser = argparse.ArgumentParser(
@@ -42,7 +44,10 @@ def main(argv: list[str] | None = None) -> None:
     )
     queue = JobQueue(settings.database_url)
     fetcher = SafeFetcher()
-    worker = Worker(settings, queue, ContentExtractor(fetcher, youtube_transcripts()))
+    handler = Pipeline(
+        ContentExtractor(fetcher, youtube_transcripts()), AgentSdkSynthesizer()
+    )
+    worker = Worker(settings, queue, handler)
     signal.signal(signal.SIGINT, lambda *_: worker.stop())
     signal.signal(signal.SIGTERM, lambda *_: worker.stop())
     try:
