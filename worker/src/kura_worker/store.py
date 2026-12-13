@@ -1,0 +1,478 @@
+"""The PC's library: one SQLite file with items, jobs, worker status and tombstones.
+
+Thread model: one connection shared by every thread (the API's threadpool, the
+worker loop, its heartbeat), guarded by one re-entrant lock. SQLite allows a
+single writer anyway and every operation here is short, so this is simpler and
+safer than a connection per thread. Reads take the lock too.
+
+Revision: `meta.rev` is a global counter. Every insert, update or delete of an
+item takes the next value and stamps the row (a delete stamps its tombstone), so
+a client that kept the last `rev` it saw can ask for everything newer.
+"""
+
+import json
+import re
+import sqlite3
+import threading
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .urls import normalize_url
+
+Clock = Callable[[], datetime]
+
+SCHEMA = """
+create table if not exists items (
+  id text primary key,
+  url text not null,
+  canonical_url text not null unique,
+  source text not null,
+  status text not null default 'pending'
+    check (status in ('pending', 'processing', 'done', 'failed')),
+  last_error text,
+  captured_from text not null,
+  title text,
+  author text,
+  published_at text,
+  thumbnail_url text,
+  summary text,
+  key_points text not null default '[]',
+  tags text not null default '[]',
+  content_type text,
+  language text,
+  metadata text not null default '{}',
+  content_md text,
+  created_at text not null,
+  updated_at text not null,
+  processed_at text,
+  rev integer not null
+);
+create index if not exists items_rev_idx on items (rev);
+create index if not exists items_created_at_idx on items (created_at desc);
+
+create table if not exists jobs (
+  id integer primary key autoincrement,
+  item_id text not null references items (id) on delete cascade,
+  status text not null default 'queued'
+    check (status in ('queued', 'running', 'done', 'failed')),
+  priority integer not null default 0,
+  attempts integer not null default 0,
+  max_attempts integer not null default 5,
+  available_at text not null,
+  locked_by text,
+  locked_at text,
+  last_error text,
+  created_at text not null,
+  updated_at text not null
+);
+create index if not exists jobs_claim_idx on jobs (status, priority desc, available_at);
+create index if not exists jobs_item_idx on jobs (item_id);
+
+create table if not exists worker_status (
+  worker_id text primary key,
+  version text not null,
+  started_at text not null,
+  last_seen_at text not null,
+  current_job_id integer
+);
+
+create table if not exists tombstones (
+  id text primary key,
+  rev integer not null
+);
+create index if not exists tombstones_rev_idx on tombstones (rev);
+
+create table if not exists meta (key text primary key, value text not null);
+insert or ignore into meta (key, value) values ('rev', '0');
+
+create virtual table if not exists items_fts using fts5(
+  item_id unindexed, title, summary, tags, content_md,
+  tokenize = 'unicode61 remove_diacritics 2'
+);
+"""
+
+# Everything an Item carries; `content_md` stays out of lists and sync.
+ITEM_COLUMNS = (
+    "id, url, canonical_url, source, status, last_error, captured_from, title, "
+    "author, published_at, thumbnail_url, summary, key_points, tags, content_type, "
+    "language, metadata, created_at, updated_at, processed_at, rev"
+)
+
+MAX_LIMIT = 500
+
+
+class ItemNotFoundError(LookupError):
+    pass
+
+
+class NotFailedError(Exception):
+    """Only a failed item can be retried."""
+
+
+@dataclass(frozen=True)
+class CaptureResult:
+    item: dict[str, Any]
+    duplicate: bool
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def iso(moment: datetime) -> str:
+    """ISO 8601 UTC with fixed width, so the strings sort like the moments."""
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def clean(value):
+    """NUL characters break text search and some clients; drop them."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {clean(k): clean(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [clean(v) for v in value]
+    return value
+
+
+def item_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    for key in ("key_points", "tags", "metadata"):
+        item[key] = json.loads(item[key])
+    return item
+
+
+class Store:
+    def __init__(self, path: Path | str, clock: Clock = utc_now) -> None:
+        self.clock = clock
+        self._lock = threading.RLock()
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(
+            path, isolation_level=None, check_same_thread=False, timeout=30
+        )
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("pragma journal_mode = wal")
+        self._conn.execute("pragma synchronous = normal")
+        self._conn.execute("pragma foreign_keys = on")
+        self._conn.executescript(SCHEMA)
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def now(self) -> str:
+        return iso(self.clock())
+
+    # -- plumbing -----------------------------------------------------------
+
+    @contextmanager
+    def write(self) -> Iterator[sqlite3.Connection]:
+        """One atomic write transaction; rolls back on any exception."""
+        with self._lock:
+            self._conn.execute("begin immediate")
+            try:
+                yield self._conn
+            except BaseException:
+                self._conn.execute("rollback")
+                raise
+            self._conn.execute("commit")
+
+    @contextmanager
+    def read(self) -> Iterator[sqlite3.Connection]:
+        with self._lock:
+            yield self._conn
+
+    @staticmethod
+    def next_rev(conn: sqlite3.Connection) -> int:
+        row = conn.execute(
+            "update meta set value = cast(value as integer) + 1 where key = 'rev'"
+            " returning cast(value as integer)"
+        ).fetchone()
+        return row[0]
+
+    @staticmethod
+    def reindex(conn: sqlite3.Connection, item_id: str) -> None:
+        conn.execute("delete from items_fts where item_id = ?", (item_id,))
+        row = conn.execute(
+            "select title, summary, tags, content_md from items where id = ?",
+            (item_id,),
+        ).fetchone()
+        if row is not None:
+            tags = " ".join(json.loads(row["tags"]))
+            conn.execute(
+                "insert into items_fts (item_id, title, summary, tags, content_md)"
+                " values (?, ?, ?, ?, ?)",
+                (item_id, row["title"], row["summary"], tags, row["content_md"]),
+            )
+
+    # -- revision, items ----------------------------------------------------
+
+    @property
+    def rev(self) -> int:
+        with self.read() as conn:
+            return int(
+                conn.execute("select value from meta where key = 'rev'").fetchone()[0]
+            )
+
+    def capture(
+        self,
+        url: str,
+        captured_from: str,
+        *,
+        item_id: str | None = None,
+        created_at: datetime | None = None,
+    ) -> CaptureResult:
+        """Saves a link and queues its job, or returns the item already saved.
+
+        Raises InvalidUrlError. An item is the same when it has the canonical URL
+        or the id the client chose, so replaying a capture is harmless.
+        """
+        normalized = normalize_url(url)
+        with self.write() as conn:
+            existing = conn.execute(
+                f"select {ITEM_COLUMNS} from items where canonical_url = ? or id = ?",
+                (normalized.canonical_url, item_id),
+            ).fetchone()
+            if existing is not None:
+                return CaptureResult(item_from_row(existing), True)
+            new_id = item_id or str(uuid.uuid4())
+            now = self.now()
+            stamp = iso(created_at) if created_at else now
+            rev = self.next_rev(conn)
+            conn.execute(
+                "insert into items (id, url, canonical_url, source, captured_from,"
+                " created_at, updated_at, rev) values (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    new_id,
+                    url.strip(),
+                    normalized.canonical_url,
+                    normalized.source,
+                    captured_from,
+                    stamp,
+                    now,
+                    rev,
+                ),
+            )
+            conn.execute("delete from tombstones where id = ?", (new_id,))
+            self.reindex(conn, new_id)
+            self.enqueue(conn, new_id)
+            return CaptureResult(self._item(conn, new_id), False)
+
+    def enqueue(self, conn: sqlite3.Connection, item_id: str) -> None:
+        now = self.now()
+        conn.execute(
+            "insert into jobs (item_id, available_at, created_at, updated_at)"
+            " values (?, ?, ?, ?)",
+            (item_id, now, now, now),
+        )
+
+    @staticmethod
+    def _item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
+        row = conn.execute(
+            f"select {ITEM_COLUMNS} from items where id = ?", (item_id,)
+        ).fetchone()
+        return item_from_row(row)
+
+    def get_item(self, item_id: str) -> dict[str, Any] | None:
+        with self.read() as conn:
+            row = conn.execute(
+                f"select {ITEM_COLUMNS} from items where id = ?", (item_id,)
+            ).fetchone()
+            return item_from_row(row) if row else None
+
+    def get_content(self, item_id: str) -> str | None:
+        with self.read() as conn:
+            row = conn.execute(
+                "select content_md from items where id = ?", (item_id,)
+            ).fetchone()
+            return row[0] if row else None
+
+    def list_items(
+        self, q: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        limit = min(max(limit, 1), MAX_LIMIT)
+        terms = re.findall(r"\w+", q or "")
+        with self.read() as conn:
+            if q is not None and q.strip():
+                if not terms:
+                    return []
+                match = " ".join(f'"{term}"*' for term in terms)
+                rows = conn.execute(
+                    f"select {_prefixed('i')} from items_fts f join items i on i.id = f.item_id"
+                    " where items_fts match ?"
+                    " order by bm25(items_fts, 0.0, 10.0, 5.0, 8.0, 1.0), i.created_at desc"
+                    " limit ?",
+                    (match, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"select {ITEM_COLUMNS} from items order by created_at desc, id limit ?",
+                    (limit,),
+                ).fetchall()
+            return [item_from_row(row) for row in rows]
+
+    def delete_item(self, item_id: str) -> bool:
+        """Deletes the item and its job, leaving a tombstone. False if unknown."""
+        with self.write() as conn:
+            if (
+                conn.execute("select 1 from items where id = ?", (item_id,)).fetchone()
+                is None
+            ):
+                return False
+            rev = self.next_rev(conn)
+            conn.execute("delete from items where id = ?", (item_id,))
+            conn.execute("delete from items_fts where item_id = ?", (item_id,))
+            conn.execute(
+                "insert or replace into tombstones (id, rev) values (?, ?)",
+                (item_id, rev),
+            )
+            return True
+
+    def retry_item(self, item_id: str) -> dict[str, Any]:
+        """Sends a failed item back to the queue with a fresh set of attempts."""
+        with self.write() as conn:
+            row = conn.execute(
+                "select status from items where id = ?", (item_id,)
+            ).fetchone()
+            if row is None:
+                raise ItemNotFoundError(item_id)
+            if row["status"] != "failed":
+                raise NotFailedError(item_id)
+            now = self.now()
+            conn.execute(
+                "update items set status = 'pending', last_error = null,"
+                " updated_at = ?, rev = ? where id = ?",
+                (now, self.next_rev(conn), item_id),
+            )
+            reset = conn.execute(
+                "update jobs set status = 'queued', attempts = 0, available_at = ?,"
+                " locked_by = null, locked_at = null, last_error = null, updated_at = ?"
+                " where item_id = ?",
+                (now, now, item_id),
+            )
+            if reset.rowcount == 0:
+                self.enqueue(conn, item_id)
+            return self._item(conn, item_id)
+
+    def is_tombstoned(self, item_id: str) -> bool:
+        with self.read() as conn:
+            return (
+                conn.execute(
+                    "select 1 from tombstones where id = ?", (item_id,)
+                ).fetchone()
+                is not None
+            )
+
+    def changes_since(
+        self, since: int
+    ) -> tuple[int, list[dict[str, Any]], list[dict[str, Any]]]:
+        """The current rev, items changed after `since`, and ids deleted after it."""
+        with self.read() as conn:
+            rev = self.rev
+            items = [
+                item_from_row(r)
+                for r in conn.execute(
+                    f"select {ITEM_COLUMNS} from items where rev > ? order by rev",
+                    (since,),
+                )
+            ]
+            deleted = [
+                {"id": r["id"], "rev": r["rev"]}
+                for r in conn.execute(
+                    "select id, rev from tombstones where rev > ? order by rev",
+                    (since,),
+                )
+            ]
+            return rev, items, deleted
+
+    # -- worker status ------------------------------------------------------
+
+    def worker_status(self) -> dict[str, Any] | None:
+        """The most recently seen worker, with the item it is processing."""
+        with self.read() as conn:
+            row = conn.execute(
+                "select w.worker_id, w.last_seen_at, j.item_id from worker_status w"
+                " left join jobs j on j.id = w.current_job_id"
+                " order by w.last_seen_at desc limit 1"
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "id": row["worker_id"],
+                "last_seen_at": row["last_seen_at"],
+                "current_item_id": row["item_id"],
+            }
+
+    # -- import -------------------------------------------------------------
+
+    def import_item(self, row: dict[str, Any]) -> bool:
+        """Copies one item from the old database keeping its id, dates and results.
+
+        Returns False when it is already here (same id or canonical URL), so
+        running an import twice adds nothing. An unfinished item gets a job.
+        """
+        item_id = str(row["id"])
+        with self.write() as conn:
+            if conn.execute(
+                "select 1 from items where id = ? or canonical_url = ?",
+                (item_id, row["canonical_url"]),
+            ).fetchone():
+                return False
+            status = row.get("status") or "pending"
+            unfinished = status in ("pending", "processing")
+            now = self.now()
+            conn.execute(
+                "insert into items (id, url, canonical_url, source, status, last_error,"
+                " captured_from, title, author, published_at, thumbnail_url, summary,"
+                " key_points, tags, content_type, language, metadata, content_md,"
+                " created_at, updated_at, processed_at, rev)"
+                " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    item_id,
+                    row["url"],
+                    row["canonical_url"],
+                    row["source"],
+                    "pending" if unfinished else status,
+                    clean(row.get("last_error")),
+                    row.get("captured_from") or "web",
+                    clean(row.get("title")),
+                    clean(row.get("author")),
+                    _iso_or_none(row.get("published_at")),
+                    clean(row.get("thumbnail_url")),
+                    clean(row.get("summary")),
+                    json.dumps(clean(list(row.get("key_points") or []))),
+                    json.dumps(clean(list(row.get("tags") or []))),
+                    row.get("content_type"),
+                    clean(row.get("language")),
+                    json.dumps(clean(dict(row.get("metadata") or {}))),
+                    clean(row.get("content_md")),
+                    _iso_or_none(row.get("created_at")) or now,
+                    _iso_or_none(row.get("updated_at")) or now,
+                    _iso_or_none(row.get("processed_at")),
+                    self.next_rev(conn),
+                ),
+            )
+            self.reindex(conn, item_id)
+            if unfinished:
+                self.enqueue(conn, item_id)
+            return True
+
+
+def _prefixed(alias: str) -> str:
+    return ", ".join(f"{alias}.{c.strip()}" for c in ITEM_COLUMNS.split(","))
+
+
+def _iso_or_none(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=UTC)
+        return iso(value)
+    return str(value)

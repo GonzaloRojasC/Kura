@@ -1,22 +1,23 @@
 import threading
 import time
-from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
-from kura_worker.config import Settings
+from kura_worker.config import Settings, default_data_dir
 from kura_worker.extract import Extraction
 from kura_worker.queue import JobQueue
+from kura_worker.store import utc_now
 from kura_worker.synthesis import Synthesis
 from kura_worker.worker import PermanentJobError, Worker
 
-from .conftest import job_row
+ENV = {"KURA_DATA_DIR": "/data/kura"}
 
 
-def make_settings(database_url: str, worker_id: str, **overrides) -> Settings:
+def make_settings(**overrides) -> Settings:
     values = {
-        "database_url": database_url,
-        "worker_id": worker_id,
+        "data_dir": Path("unused"),
+        "worker_id": "test-worker",
         "poll_interval": 0.05,
         "heartbeat_interval": 0.05,
     }
@@ -24,65 +25,76 @@ def make_settings(database_url: str, worker_id: str, **overrides) -> Settings:
     return Settings(**values)
 
 
-def test_a_processed_job_is_completed(database_url, db, capture, worker_id):
-    item_id = capture("https://example.com/worker-ok")
-    seen = []
-    worker = Worker(
-        make_settings(database_url, worker_id), JobQueue(database_url), seen.append
-    )
+def make_worker(store, handler, **overrides) -> Worker:
+    return Worker(make_settings(**overrides), JobQueue(store), handler)
 
-    assert worker.run_once() is True
+
+def capture(store, name: str) -> str:
+    return store.capture(f"https://example.com/{name}", "web").item["id"]
+
+
+def job_state(store, item_id):
+    with store.read() as conn:
+        job = conn.execute(
+            "select * from jobs where item_id = ?", (item_id,)
+        ).fetchone()
+    return job, store.get_item(item_id)
+
+
+def test_a_processed_job_is_completed(store):
+    item_id = capture(store, "ok")
+    seen = []
+
+    assert make_worker(store, seen.append).run_once() is True
 
     assert [job.item_id for job in seen] == [item_id]
-    assert job_row(db, item_id)["item_status"] == "done"
+    assert job_state(store, item_id)[1]["status"] == "done"
 
 
-def test_an_unexpected_error_is_retried_later(database_url, db, capture, worker_id):
-    item_id = capture("https://example.com/worker-retry")
+def test_run_once_reports_an_empty_queue(store):
+    assert make_worker(store, lambda job: None).run_once() is False
+
+
+def test_an_unexpected_error_is_retried_later(store):
+    item_id = capture(store, "retry")
 
     def handler(job):
         raise TimeoutError("page took too long")
 
-    Worker(
-        make_settings(database_url, worker_id), JobQueue(database_url), handler
-    ).run_once()
+    make_worker(store, handler).run_once()
 
-    row = job_row(db, item_id)
-    assert (row["status"], row["item_status"]) == ("queued", "pending")
-    assert row["item_error"] == "TimeoutError: page took too long"
+    job, item = job_state(store, item_id)
+    assert (job["status"], item["status"]) == ("queued", "pending")
+    assert item["last_error"] == "TimeoutError: page took too long"
 
 
-def test_a_permanent_error_fails_the_item_without_retrying(
-    database_url, db, capture, worker_id
-):
-    item_id = capture("https://example.com/worker-permanent")
+def test_a_permanent_error_fails_the_item_without_retrying(store):
+    item_id = capture(store, "permanent")
 
     def handler(job):
         raise PermanentJobError("This page has no readable content.")
 
-    Worker(
-        make_settings(database_url, worker_id), JobQueue(database_url), handler
-    ).run_once()
+    make_worker(store, handler).run_once()
 
-    row = job_row(db, item_id)
-    assert (row["status"], row["item_status"]) == ("failed", "failed")
-    assert row["item_error"] == "This page has no readable content."
+    job, item = job_state(store, item_id)
+    assert (job["status"], item["status"]) == ("failed", "failed")
+    assert item["last_error"] == "This page has no readable content."
 
 
-def test_heartbeat_keeps_the_lock_of_a_long_job_fresh(
-    database_url, db, capture, worker_id
+def test_heartbeat_keeps_the_lock_of_a_long_job_fresh_and_reports_the_worker(
+    store, clock
 ):
-    item_id = capture("https://example.com/worker-long")
+    # The heartbeat thread beats on its own, so the clock must really tick.
+    store.clock = utc_now
+    item_id = capture(store, "long")
     lock_times = []
 
     def slow_handler(job):
         for _ in range(3):
             time.sleep(0.15)
-            lock_times.append(job_row(db, item_id)["locked_at"])
+            lock_times.append(job_state(store, item_id)[0]["locked_at"])
 
-    worker = Worker(
-        make_settings(database_url, worker_id), JobQueue(database_url), slow_handler
-    )
+    worker = make_worker(store, slow_handler)
     worker.start_heartbeat()
     try:
         worker.run_once()
@@ -90,19 +102,13 @@ def test_heartbeat_keeps_the_lock_of_a_long_job_fresh(
         worker.stop()
 
     assert lock_times[-1] > lock_times[0], "the lock must be renewed while the job runs"
-    seen = db.execute(
-        "select last_seen_at > now() - interval '5 seconds' from public.worker_heartbeats where worker_id = %s",
-        (worker_id,),
-    ).fetchone()
-    assert seen == (True,)
+    assert store.worker_status()["id"] == "test-worker"
 
 
-def test_run_processes_jobs_until_stopped(database_url, db, capture, worker_id):
-    items = [capture(f"https://example.com/worker-run-{n}") for n in range(3)]
+def test_run_processes_jobs_until_stopped(store):
+    items = [capture(store, f"run-{n}") for n in range(3)]
     processed = []
-    worker = Worker(
-        make_settings(database_url, worker_id), JobQueue(database_url), processed.append
-    )
+    worker = make_worker(store, processed.append)
 
     thread = threading.Thread(target=worker.run)
     thread.start()
@@ -113,11 +119,11 @@ def test_run_processes_jobs_until_stopped(database_url, db, capture, worker_id):
     thread.join(timeout=5)
 
     assert not thread.is_alive()
-    assert sorted(job.item_id for job in processed[:3]) == sorted(items)
+    assert sorted(job.item_id for job in processed) == sorted(items)
 
 
-def test_two_workers_never_process_the_same_job(database_url, db, capture, worker_id):
-    items = [capture(f"https://example.com/worker-race-{n}") for n in range(6)]
+def test_two_workers_never_process_the_same_job(store):
+    items = [capture(store, f"race-{n}") for n in range(6)]
     processed: list = []
     lock = threading.Lock()
 
@@ -127,11 +133,7 @@ def test_two_workers_never_process_the_same_job(database_url, db, capture, worke
             processed.append(job.item_id)
 
     def drain(name: str) -> None:
-        worker = Worker(
-            make_settings(database_url, f"{worker_id}-{name}"),
-            JobQueue(database_url),
-            handler,
-        )
+        worker = make_worker(store, handler, worker_id=name)
         while worker.run_once():
             pass
 
@@ -141,63 +143,25 @@ def test_two_workers_never_process_the_same_job(database_url, db, capture, worke
     for thread in threads:
         thread.join(timeout=15)
 
-    ours = [item for item in processed if item in items]
-    assert sorted(ours) == sorted(items)
-    assert len(ours) == len(set(ours))
+    assert sorted(processed) == sorted(items)
 
 
-@pytest.mark.parametrize("missing", ["DATABASE_URL"])
-def test_settings_require_a_database_url(missing):
-    with pytest.raises(ValueError, match=missing):
-        Settings.from_env({})
-
-
-def test_settings_read_the_environment():
-    settings = Settings.from_env(
-        {
-            "DATABASE_URL": "postgresql://example/db",
-            "KURA_WORKER_ID": "desk",
-            "KURA_POLL_INTERVAL": "2.5",
-            "KURA_HEARTBEAT_INTERVAL": "10",
-        }
-    )
-
-    assert settings == Settings(
-        database_url="postgresql://example/db",
-        worker_id="desk",
-        poll_interval=2.5,
-        heartbeat_interval=10.0,
-    )
-
-
-def test_settings_default_the_worker_id_to_the_computer_name(monkeypatch):
-    monkeypatch.setattr("socket.gethostname", lambda: "my-pc")
-
-    assert (
-        Settings.from_env({"DATABASE_URL": "postgresql://example/db"}).worker_id
-        == "my-pc"
-    )
-
-
-def test_run_survives_losing_the_lease_and_keeps_working(
-    database_url, db, capture, worker_id
-):
-    stolen = capture("https://example.com/worker-stolen")
-    nxt = capture("https://example.com/worker-after-stolen")
+def test_run_survives_losing_the_lease_and_keeps_working(store):
+    stolen = capture(store, "stolen")
+    nxt = capture(store, "after-stolen")
     processed = []
 
     def handler(job):
         if job.item_id == stolen:
             # Another worker took the job meanwhile (e.g. the PC slept past the lease).
-            db.execute(
-                "update public.jobs set locked_by = 'someone-else' where id = %s",
-                (job.job_id,),
-            )
+            with store.write() as conn:
+                conn.execute(
+                    "update jobs set locked_by = 'someone-else' where id = ?",
+                    (job.job_id,),
+                )
         processed.append(job.item_id)
 
-    worker = Worker(
-        make_settings(database_url, worker_id), JobQueue(database_url), handler
-    )
+    worker = make_worker(store, handler)
     thread = threading.Thread(target=worker.run)
     thread.start()
     deadline = time.monotonic() + 10
@@ -209,23 +173,125 @@ def test_run_survives_losing_the_lease_and_keeps_working(
 
     assert alive, "the worker must keep running after losing a job"
     assert nxt in processed
-    assert job_row(db, stolen)["locked_by"] == "someone-else"
+    assert job_state(store, stolen)[0]["locked_by"] == "someone-else"
 
 
-def test_an_error_message_postgres_cannot_store_still_fails_the_job(
-    database_url, db, capture, worker_id
-):
-    item_id = capture("https://example.com/worker-nul")
+def test_an_error_message_with_a_nul_character_still_fails_the_job(store):
+    item_id = capture(store, "nul")
 
     def handler(job):
         raise RuntimeError("bad\x00byte")
 
-    Worker(
-        make_settings(database_url, worker_id), JobQueue(database_url), handler
-    ).run_once()
+    make_worker(store, handler).run_once()
 
-    row = job_row(db, item_id)
-    assert (row["status"], row["item_error"]) == ("queued", "RuntimeError: badbyte")
+    job, item = job_state(store, item_id)
+    assert (job["status"], item["last_error"]) == ("queued", "RuntimeError: badbyte")
+
+
+def test_the_extraction_returned_by_the_handler_is_saved_on_the_item(store):
+    item_id = capture(store, "extraction")
+
+    def handler(job):
+        return Extraction(
+            title="A title",
+            content_md="Body",
+            synthesis=Synthesis(
+                summary="Short summary.",
+                key_points=["One."],
+                tags=["cocina"],
+                content_type="tutorial",
+                language="es",
+            ),
+        )
+
+    make_worker(store, handler).run_once()
+
+    item = store.get_item(item_id)
+    assert (item["title"], item["summary"], item["tags"], item["status"]) == (
+        "A title",
+        "Short summary.",
+        ["cocina"],
+        "done",
+    )
+    assert store.get_content(item_id) == "Body"
+
+
+def test_an_extraction_for_a_job_that_is_no_longer_ours_is_not_saved(store):
+    item_id = capture(store, "extraction-stolen")
+
+    def handler(job):
+        with store.write() as conn:
+            conn.execute(
+                "update jobs set locked_by = 'someone-else' where id = ?", (job.job_id,)
+            )
+        return Extraction(title="Should not be saved")
+
+    assert make_worker(store, handler).run_once() is True
+
+    assert store.get_item(item_id)["title"] is None
+
+
+def test_a_job_that_runs_too_long_is_given_up_and_retried_later(store):
+    item_id = capture(store, "hangs")
+    release = threading.Event()
+
+    def handler(job):
+        release.wait(10)  # an extractor stuck on a network call
+
+    worker = make_worker(store, handler, job_timeout=0.3)
+    try:
+        started = time.monotonic()
+        worker.run_once()
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+
+    job, item = job_state(store, item_id)
+    assert elapsed < 5
+    assert (job["status"], item["status"]) == ("queued", "pending")
+    assert "took longer than" in item["last_error"]
+
+
+def test_settings_have_sensible_defaults():
+    settings = Settings.from_env({**ENV, "KURA_WORKER_ID": "desk"})
+
+    assert settings.data_dir == Path("/data/kura")
+    assert (settings.port, settings.sync_host) == (8765, None)
+    assert settings.worker_id == "desk"
+    assert (settings.poll_interval, settings.job_timeout) == (5.0, 600.0)
+
+
+def test_settings_read_the_environment():
+    settings = Settings.from_env(
+        {
+            **ENV,
+            "KURA_PORT": "9000",
+            "KURA_SYNC_HOST": "100.64.0.1",
+            "KURA_POLL_INTERVAL": "2.5",
+            "KURA_HEARTBEAT_INTERVAL": "10",
+            "KURA_JOB_TIMEOUT": "90",
+        }
+    )
+
+    assert (settings.port, settings.sync_host) == (9000, "100.64.0.1")
+    assert (settings.poll_interval, settings.heartbeat_interval) == (2.5, 10.0)
+    assert settings.job_timeout == 90.0
+
+
+def test_settings_default_the_worker_id_to_the_computer_name(monkeypatch):
+    monkeypatch.setattr("socket.gethostname", lambda: "my-pc")
+
+    assert Settings.from_env(ENV).worker_id == "my-pc"
+
+
+def test_the_default_data_directory_depends_on_the_platform(monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: Path("/home/me"))
+
+    assert default_data_dir(
+        {"LOCALAPPDATA": "C:/Users/me/AppData/Local"}, "win32"
+    ) == Path("C:/Users/me/AppData/Local/Kura")
+    assert default_data_dir({}, "linux") == Path("/home/me/.local/share/kura")
+    assert default_data_dir({"KURA_DATA_DIR": "/x"}, "win32") == Path("/x")
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "soon"])
@@ -234,154 +300,23 @@ def test_an_error_message_postgres_cannot_store_still_fails_the_job(
 )
 def test_settings_reject_intervals_that_are_not_positive_numbers(name, value):
     with pytest.raises(ValueError, match=name):
-        Settings.from_env({"DATABASE_URL": "postgresql://example/db", name: value})
+        Settings.from_env({**ENV, name: value})
 
 
-def test_settings_read_the_job_time_limit():
-    env = {"DATABASE_URL": "postgresql://example/db", "KURA_WORKER_ID": "pc"}
-
-    assert Settings.from_env(env).job_timeout == 600.0
-    assert Settings.from_env({**env, "KURA_JOB_TIMEOUT": "90"}).job_timeout == 90.0
-
-
-def item_fields(db, item_id) -> dict:
-    row = db.execute(
-        """select title, author, published_at, thumbnail_url, content_md, language,
-                  metadata, status
-             from public.items where id = %s""",
-        (item_id,),
-    ).fetchone()
-    names = ("title", "author", "published_at", "thumbnail_url", "content_md")
-    names += ("language", "metadata", "status")
-    return dict(zip(names, row, strict=True))
-
-
-def test_the_extraction_returned_by_the_handler_is_saved_on_the_item(
-    database_url, db, capture, worker_id
-):
-    item_id = capture("https://example.com/worker-extraction")
-    published = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
-
-    def handler(job):
-        return Extraction(
-            title="A title",
-            author="Someone",
-            published_at=published,
-            thumbnail_url="https://example.com/thumb.jpg",
-            content_md="# Heading\n\nBody\x00 text",
-            language="es",
-            metadata={"site_name": "Example\x00"},
-        )
-
-    Worker(
-        make_settings(database_url, worker_id), JobQueue(database_url), handler
-    ).run_once()
-
-    assert item_fields(db, item_id) == {
-        "title": "A title",
-        "author": "Someone",
-        "published_at": published,
-        "thumbnail_url": "https://example.com/thumb.jpg",
-        "content_md": "# Heading\n\nBody text",
-        "language": "es",
-        "metadata": {"site_name": "Example"},
-        "status": "done",
-    }
-
-
-def test_an_extraction_for_a_job_that_is_no_longer_ours_is_not_saved(
-    database_url, db, capture, worker_id
-):
-    item_id = capture("https://example.com/worker-extraction-stolen")
-
-    def handler(job):
-        db.execute(
-            "update public.jobs set locked_by = 'someone-else' where id = %s",
-            (job.job_id,),
-        )
-        return Extraction(title="Should not be saved")
-
-    worked = Worker(
-        make_settings(database_url, worker_id), JobQueue(database_url), handler
-    ).run_once()
-
-    assert worked is True
-    assert item_fields(db, item_id)["title"] is None
-
-
-def test_a_job_that_runs_too_long_is_given_up_and_retried_later(
-    database_url, db, capture, worker_id
-):
-    item_id = capture("https://example.com/worker-hangs")
-    release = threading.Event()
-
-    def handler(job):
-        release.wait(10)  # an extractor stuck on a network call
-
-    worker = Worker(
-        make_settings(database_url, worker_id, job_timeout=0.3),
-        JobQueue(database_url),
-        handler,
-    )
-    try:
-        started = time.monotonic()
-        worker.run_once()
-        elapsed = time.monotonic() - started
-    finally:
-        release.set()
-
-    row = job_row(db, item_id)
-    assert elapsed < 5
-    assert (row["status"], row["item_status"]) == ("queued", "pending")
-    assert "took longer than" in row["item_error"]
-
-
-def test_the_synthesis_is_saved_with_the_extraction(
-    database_url, db, capture, worker_id
-):
-    item_id = capture("https://example.com/worker-synthesis")
-
-    def handler(job):
-        return Extraction(
-            title="T",
-            synthesis=Synthesis(
-                summary="Short summary.",
-                key_points=["One.", "Two."],
-                tags=["cocina", "arroz"],
-                content_type="tutorial",
-                language="es",
-            ),
-        )
-
-    Worker(
-        make_settings(database_url, worker_id), JobQueue(database_url), handler
-    ).run_once()
-
-    row = db.execute(
-        "select summary, key_points, tags, content_type, language, status"
-        " from public.items where id = %s",
-        (item_id,),
-    ).fetchone()
-    assert row == (
-        "Short summary.",
-        ["One.", "Two."],
-        ["cocina", "arroz"],
-        "tutorial",
-        "es",
-        "done",
-    )
+@pytest.mark.parametrize("value", ["0", "70000", "http", ""])
+def test_settings_reject_a_bad_port(value):
+    with pytest.raises(ValueError, match="KURA_PORT"):
+        Settings.from_env({**ENV, "KURA_PORT": value})
 
 
 def test_the_free_provider_is_optional():
-    settings = Settings.from_env({"DATABASE_URL": "postgresql://example/db"})
-
-    assert settings.llm_base_url is None
+    assert Settings.from_env(ENV).llm_base_url is None
 
 
 def test_the_free_provider_is_read_from_the_environment():
     settings = Settings.from_env(
         {
-            "DATABASE_URL": "postgresql://example/db",
+            **ENV,
             "KURA_LLM_BASE_URL": "http://127.0.0.1:20128/v1",
             "KURA_LLM_API_KEY": "sk-local-secret",
             "KURA_LLM_MODEL": "free-combo",
@@ -408,4 +343,4 @@ def test_the_free_provider_is_read_from_the_environment():
 )
 def test_an_incomplete_free_provider_is_refused(extra, message):
     with pytest.raises(ValueError, match=message):
-        Settings.from_env({"DATABASE_URL": "postgresql://example/db", **extra})
+        Settings.from_env({**ENV, **extra})

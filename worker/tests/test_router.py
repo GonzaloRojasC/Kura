@@ -12,8 +12,7 @@ from .test_youtube_extractor import SPANISH, FakeTranscripts
 def job(source: str, canonical_url: str) -> ClaimedJob:
     return ClaimedJob(
         job_id=1,
-        item_id=uuid.uuid4(),
-        owner_id=uuid.uuid4(),
+        item_id=str(uuid.uuid4()),
         url=canonical_url + "?utm_source=share",
         canonical_url=canonical_url,
         source=source,
