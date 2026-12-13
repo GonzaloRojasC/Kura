@@ -1,25 +1,33 @@
-"""Adapter over the job queue functions in Postgres (see the job_queue migration)."""
+"""The job queue on top of the SQLite store.
 
-import threading
-import uuid
+Same rules as the Postgres functions it replaces (phase 1): oldest ready job
+first by priority, a 15-minute lease renewed by the heartbeat, retries after
+30 s doubling per attempt up to one hour, five attempts, and a permanent error
+fails at once. Every change an item sees here bumps the store's sync rev.
+"""
+
+import sqlite3
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Literal
 
-import psycopg
-from psycopg.types.json import Jsonb
-
 from .extract import Extraction
+from .store import Store, clean, iso
+
+LEASE = timedelta(minutes=15)
+BACKOFF_BASE = timedelta(seconds=30)
+BACKOFF_MAX = timedelta(hours=1)
+ABANDONED_ERROR = "The worker stopped while processing this item."
 
 
 class LeaseLostError(Exception):
-    """The job was taken over (its lease expired), so its results are dropped."""
+    """The job was taken over (its lease expired) or its item is gone."""
 
 
 @dataclass(frozen=True)
 class ClaimedJob:
     job_id: int
-    item_id: uuid.UUID
-    owner_id: uuid.UUID
+    item_id: str
     url: str
     canonical_url: str
     source: str
@@ -27,36 +35,85 @@ class ClaimedJob:
 
 
 class JobQueue:
-    """Talks to the queue over one connection, shared safely between threads.
+    """The queue operations the Worker uses; each one is a single transaction."""
 
-    A broken connection is dropped, so the next call opens a new one.
-    """
-
-    def __init__(self, database_url: str) -> None:
-        self._database_url = database_url
-        self._conn: psycopg.Connection | None = None
-        self._lock = threading.Lock()
+    def __init__(self, store: Store) -> None:
+        self._store = store
 
     def claim(self, worker_id: str) -> ClaimedJob | None:
-        row = self._fetchone(
-            "select job_id, item_id, owner_id, url, canonical_url, source, attempts"
-            " from public.claim_job(%s)",
-            (worker_id,),
-        )
-        return ClaimedJob(*row) if row else None
+        store = self._store
+        with store.write() as conn:
+            now = store.clock()
+            expired = iso(now - LEASE)
+            # Jobs abandoned by a stopped worker with no attempts left fail for good.
+            abandoned = conn.execute(
+                "select id, item_id from jobs where status = 'running' and locked_at < ?"
+                " and attempts >= max_attempts",
+                (expired,),
+            ).fetchall()
+            for job in abandoned:
+                conn.execute(
+                    "update jobs set status = 'failed', locked_by = null, locked_at = null,"
+                    " last_error = ?, updated_at = ? where id = ?",
+                    (ABANDONED_ERROR, iso(now), job["id"]),
+                )
+                self._set_item(conn, job["item_id"], "failed", ABANDONED_ERROR)
+
+            job = conn.execute(
+                "select id, item_id from jobs"
+                " where (status = 'queued' and available_at <= ?)"
+                "    or (status = 'running' and locked_at < ?)"
+                " order by priority desc, available_at, id limit 1",
+                (iso(now), expired),
+            ).fetchone()
+            if job is None:
+                return None
+            conn.execute(
+                "update jobs set status = 'running', attempts = attempts + 1,"
+                " locked_by = ?, locked_at = ?, updated_at = ? where id = ?",
+                (worker_id, iso(now), iso(now), job["id"]),
+            )
+            self._set_item(conn, job["item_id"], "processing")
+            row = conn.execute(
+                "select j.id, i.id as item_id, i.url, i.canonical_url, i.source, j.attempts"
+                " from jobs j join items i on i.id = j.item_id where j.id = ?",
+                (job["id"],),
+            ).fetchone()
+            return ClaimedJob(
+                row["id"], row["item_id"], row["url"], row["canonical_url"],
+                row["source"], row["attempts"],
+            )  # fmt: skip
 
     def complete(self, job_id: int, worker_id: str) -> None:
-        self._fetchone("select public.complete_job(%s, %s)", (job_id, worker_id))
+        store = self._store
+        with store.write() as conn:
+            item_id = self._release(conn, job_id, worker_id, "done", None)
+            self._set_item(conn, item_id, "done", None, processed=True)
 
     def fail(
         self, job_id: int, worker_id: str, error: str, *, retryable: bool
     ) -> Literal["queued", "failed"]:
-        row = self._fetchone(
-            "select public.fail_job(%s, %s, %s, %s)",
-            (job_id, worker_id, error, retryable),
-        )
-        assert row is not None
-        return row[0]
+        store = self._store
+        message = error or "Unknown error"
+        with store.write() as conn:
+            job = self._running_job(conn, job_id, worker_id)
+            now = store.clock()
+            if retryable and job["attempts"] < job["max_attempts"]:
+                wait = min(BACKOFF_BASE * 2 ** (job["attempts"] - 1), BACKOFF_MAX)
+                conn.execute(
+                    "update jobs set status = 'queued', locked_by = null, locked_at = null,"
+                    " last_error = ?, available_at = ?, updated_at = ? where id = ?",
+                    (message, iso(now + wait), iso(now), job_id),
+                )
+                self._set_item(conn, job["item_id"], "pending", message)
+                return "queued"
+            conn.execute(
+                "update jobs set status = 'failed', locked_by = null, locked_at = null,"
+                " last_error = ?, updated_at = ? where id = ?",
+                (message, iso(now), job_id),
+            )
+            self._set_item(conn, job["item_id"], "failed", message)
+            return "failed"
 
     def save_extraction(
         self, job_id: int, worker_id: str, extraction: Extraction
@@ -65,80 +122,130 @@ class JobQueue:
 
         Running it again overwrites the same columns, so a retried job is safe.
         """
+        import json
+
+        store = self._store
         e = extraction
         s = e.synthesis
-        synthesis_columns = ""
-        synthesis_params: tuple = ()
-        if s is not None:
-            synthesis_columns = (
-                ", summary = %s, key_points = %s, tags = %s, content_type = %s"
+        with store.write() as conn:
+            job = self._running_job(conn, job_id, worker_id)
+            item = conn.execute(
+                "select metadata from items where id = ?", (job["item_id"],)
+            ).fetchone()
+            if item is None:
+                raise LeaseLostError(f"the item of job {job_id} was deleted")
+            metadata = {**json.loads(item["metadata"]), **clean(e.metadata)}
+            language = e.language or (s.language if s is not None else None)
+            columns: dict[str, object] = {
+                "title": clean(e.title),
+                "author": clean(e.author),
+                "published_at": iso(e.published_at) if e.published_at else None,
+                "thumbnail_url": clean(e.thumbnail_url),
+                "content_md": clean(e.content_md),
+                "language": clean(language),
+                "metadata": json.dumps(metadata),
+            }
+            if s is not None:
+                columns |= {
+                    "summary": clean(s.summary),
+                    "key_points": json.dumps(clean(list(s.key_points))),
+                    "tags": json.dumps(clean(list(s.tags))),
+                    "content_type": s.content_type,
+                }
+            assignments = ", ".join(f"{name} = ?" for name in columns)
+            conn.execute(
+                f"update items set {assignments}, updated_at = ?, rev = ? where id = ?",
+                (*columns.values(), store.now(), store.next_rev(conn), job["item_id"]),
             )
-            synthesis_params = (
-                _clean(s.summary),
-                Jsonb(_clean(s.key_points)),
-                _clean(s.tags),
-                s.content_type,
+            store.reindex(conn, job["item_id"])
+
+    def heartbeat(self, worker_id: str, version: str, job_id: int | None) -> None:
+        store = self._store
+        with store.write() as conn:
+            now = store.now()
+            # The job may have been deleted with its item; the heartbeat must still land.
+            row = (
+                conn.execute("select id from jobs where id = ?", (job_id,)).fetchone()
+                if job_id is not None
+                else None
             )
-        language = e.language or (s.language if s is not None else None)
-        row = self._fetchone(
-            f"""update public.items as i
-                  set title = %s, author = %s, published_at = %s, thumbnail_url = %s,
-                      content_md = %s, language = %s,
-                      metadata = i.metadata || %s, updated_at = now()
-                      {synthesis_columns}
-                 from public.jobs as j
-                where j.id = %s and j.item_id = i.id
-                  and j.status = 'running' and j.locked_by = %s
-            returning i.id""",
-            (
-                _clean(e.title),
-                _clean(e.author),
-                e.published_at,
-                _clean(e.thumbnail_url),
-                _clean(e.content_md),
-                _clean(language),
-                Jsonb(_clean(e.metadata)),
-                *synthesis_params,
-                job_id,
-                worker_id,
-            ),
-        )
-        if row is None:
+            current = row["id"] if row else None
+            conn.execute(
+                "insert into worker_status (worker_id, version, started_at, last_seen_at,"
+                " current_job_id) values (?, ?, ?, ?, ?)"
+                " on conflict (worker_id) do update set version = excluded.version,"
+                " last_seen_at = excluded.last_seen_at,"
+                " current_job_id = excluded.current_job_id",
+                (worker_id, version, now, now, current),
+            )
+            # Renew the lease of the job this worker is processing.
+            if current is not None:
+                conn.execute(
+                    "update jobs set locked_at = ? where id = ? and status = 'running'"
+                    " and locked_by = ?",
+                    (now, current, worker_id),
+                )
+
+    def close(self) -> None:
+        """Nothing to release: the store belongs to whoever created it."""
+
+    # -- helpers ------------------------------------------------------------
+
+    @staticmethod
+    def _running_job(
+        conn: sqlite3.Connection, job_id: int, worker_id: str
+    ) -> sqlite3.Row:
+        job = conn.execute(
+            "select item_id, attempts, max_attempts from jobs"
+            " where id = ? and status = 'running' and locked_by = ?",
+            (job_id, worker_id),
+        ).fetchone()
+        if job is None:
             raise LeaseLostError(
                 f"job {job_id} is not running under worker {worker_id}"
             )
+        return job
 
-    def heartbeat(self, worker_id: str, version: str, job_id: int | None) -> None:
-        self._fetchone(
-            "select public.worker_heartbeat(%s, %s, %s)", (worker_id, version, job_id)
+    def _release(
+        self,
+        conn: sqlite3.Connection,
+        job_id: int,
+        worker_id: str,
+        status: str,
+        error: str | None,
+    ) -> str:
+        job = self._running_job(conn, job_id, worker_id)
+        conn.execute(
+            "update jobs set status = ?, locked_by = null, locked_at = null,"
+            " last_error = ?, updated_at = ? where id = ?",
+            (status, error, self._store.now(), job_id),
         )
+        return job["item_id"]
 
-    def close(self) -> None:
-        with self._lock:
-            if self._conn is not None:
-                self._conn.close()
-                self._conn = None
-
-    def _fetchone(self, query: str, params: tuple) -> tuple | None:
-        with self._lock:
-            if self._conn is None or self._conn.closed:
-                self._conn = psycopg.connect(
-                    self._database_url, autocommit=True, connect_timeout=10
-                )
-            try:
-                return self._conn.execute(query, params).fetchone()
-            except psycopg.OperationalError:
-                self._conn.close()
-                self._conn = None
-                raise
-
-
-def _clean(value):
-    """Postgres text and jsonb cannot hold NUL characters; drop them."""
-    if isinstance(value, str):
-        return value.replace("\x00", "")
-    if isinstance(value, dict):
-        return {_clean(k): _clean(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_clean(v) for v in value]
-    return value
+    def _set_item(
+        self,
+        conn: sqlite3.Connection,
+        item_id: str,
+        status: str,
+        error: str | None = None,
+        *,
+        processed: bool = False,
+    ) -> None:
+        store = self._store
+        now = store.now()
+        keep_error = status == "processing"
+        conn.execute(
+            "update items set status = ?, last_error = case when ? then last_error else ? end,"
+            " processed_at = case when ? then ? else processed_at end,"
+            " updated_at = ?, rev = ? where id = ?",
+            (
+                status,
+                keep_error,
+                error,
+                processed,
+                now,
+                now,
+                store.next_rev(conn),
+                item_id,
+            ),
+        )

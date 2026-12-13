@@ -1,36 +1,75 @@
-# kura-worker
+# kura-server
 
-Python worker that runs on your PC. It claims jobs from the Supabase queue,
-extracts content (captions, articles, audio transcription) and writes summaries
-and tags back.
+Python program that runs on your PC. One process keeps your library in a SQLite
+file, runs the worker (extracts content, writes summaries and tags) and serves
+the HTTP API that the desktop and Android apps use.
 
 ```bash
 uv sync
-uv run --env-file .env kura-worker   # Ctrl+C to stop
-uv run kura-worker --version
-uv run pytest                        # needs `npx supabase start`
+uv run kura-server                 # API + worker; Ctrl+C to stop
+uv run kura-server run --no-worker # API only
+uv run kura-server token           # prints the device token (to pair the phone)
+uv run kura-server import-supabase # copies the old Supabase library (see below)
+uv run kura-server --version
+uv run pytest                      # no network, no Claude calls
 ```
 
-Configuration lives in environment variables; see the root README.
+`kura-worker` still exists as an alias of `kura-server`.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KURA_DATA_DIR` | `%LOCALAPPDATA%\Kura` (Windows), `~/.local/share/kura` | Holds `kura.db` (WAL) and `token` |
+| `KURA_PORT` | `8765` | API port on `127.0.0.1` |
+| `KURA_SYNC_HOST` | unset | Extra address to listen on, such as the PC's Tailscale IP |
+| `KURA_WORKER_ID` | computer name | Name shown in the worker status |
+| `KURA_POLL_INTERVAL` / `KURA_HEARTBEAT_INTERVAL` / `KURA_JOB_TIMEOUT` | 5 / 30 / 600 s | Worker timings |
+| `KURA_LLM_*` | unset | Optional free model tried before Claude (below) |
+| `DATABASE_URL` | unset | Only for `import-supabase` |
+
+## API and sync
+
+Loopback requests (`127.0.0.1`) need no token. Any other request needs
+`Authorization: Bearer <token>`; the token is created on first start in the data
+directory and printed by `kura-server token`. Browser pages from origins other
+than the Kura apps (Tauri, Capacitor, `localhost`) are refused. The contract is in
+`odd/tasks/phase-3-local-first.md`:
+
+- `GET /api/health`, `GET|POST /api/items`, `GET|DELETE /api/items/{id}`,
+  `POST /api/items/{id}/retry`.
+- `GET /api/sync?since=<rev>` returns every item and deletion after `rev`;
+  `POST /api/sync` applies queued captures, retries and deletes idempotently.
+
+Every item change takes the next global `rev`; deletions leave a tombstone. The
+PC is the only authority, so clients never merge. Search is SQLite FTS5 over
+title, summary, tags and full text, ignoring accents.
+
+## Moving from Supabase
+
+```bash
+DATABASE_URL=postgresql://... uv run kura-server import-supabase
+```
+
+Copies items keeping ids, dates and results. Running it twice adds nothing; items
+that had not finished are queued again.
 
 ## How the queue works
 
-The worker connects straight to Postgres (`DATABASE_URL`) and uses only the
-functions from the `job_queue` migration. The API roles cannot call them.
+Jobs live in the same SQLite file (`queue.py`); the rules are the ones from phase 1.
 
-- `claim_job` takes the next ready job with `FOR UPDATE SKIP LOCKED`, so
-  several workers never get the same job.
-- `complete_job` marks the job and its item as done.
-- `fail_job` either retries later (30 s, 60 s, 120 s… doubling per attempt, at
-  most one hour) or fails for good after 5 attempts. Raise `PermanentJobError`
-  from a handler to fail at once with a message for the user; any other
-  exception is retried.
-- `worker_heartbeat` runs every 30 s on its own thread. It tells the web app
-  the worker is on and renews the 15-minute lease of the job in progress. If
-  the worker dies, another one takes the job once the lease expires.
+- A claim takes the oldest ready job by priority, so a job is never handed to two workers.
+- A finished job marks its item `done`.
+- A failure retries later (30 s, 60 s, 120 s... doubling per attempt, at most one
+  hour) or fails for good after 5 attempts. Raise `PermanentJobError` from a handler
+  to fail at once with a message for the user; any other exception is retried.
+- The heartbeat runs every 30 s on its own thread. It tells the apps the worker is on
+  and renews the 15-minute lease of the job in progress. If the worker dies, the job
+  is claimed again once the lease expires.
 
-A job that runs longer than `KURA_JOB_TIMEOUT` (10 minutes) is failed and
-retried later, so a stuck download cannot block the worker.
+A job that runs longer than `KURA_JOB_TIMEOUT` (10 minutes) is failed and retried
+later, so a stuck download cannot block the worker. One SQLite connection is shared
+by the API threads and the worker threads behind a lock.
 
 ## What gets extracted
 

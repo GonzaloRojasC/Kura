@@ -1,10 +1,9 @@
 """The job loop: claim a job, process it, report the outcome, repeat."""
 
 import logging
+import sqlite3
 import threading
 from collections.abc import Callable
-
-import psycopg
 
 from . import __version__
 from .config import Settings
@@ -52,9 +51,9 @@ class Worker:
         )
         try:
             self._process(job)
-        except (psycopg.errors.RaiseException, LeaseLostError) as error:
-            # complete_job / fail_job refused: the lease expired (the PC slept, or
-            # the worker stalled) and another worker or claim_job took the job over.
+        except LeaseLostError as error:
+            # complete / fail refused: the lease expired (the PC slept, or the worker
+            # stalled) and another claim took the job over, or its item was deleted.
             log.warning("job %s is no longer ours, dropping it: %s", job.job_id, error)
         finally:
             self._current_job_id = None
@@ -119,9 +118,8 @@ class Worker:
             while not self._stopping.is_set():
                 try:
                     worked = self.run_once()
-                except psycopg.Error as error:
-                    # Connection lost or an unexpected database error: never die,
-                    # wait and try again (a dropped connection is reopened).
+                except sqlite3.Error as error:
+                    # Locked or unexpected database error: never die, wait and retry.
                     log.warning("database error, retrying: %s", error)
                     worked = False
                 if not worked:
@@ -157,7 +155,7 @@ class Worker:
 
 
 def _truncate(message: str) -> str:
-    # Postgres text cannot hold NUL characters.
+    # NUL characters break text search and some clients.
     message = message.replace("\x00", "")
     return (
         message

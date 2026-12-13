@@ -2,13 +2,27 @@
 
 import math
 import socket
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_PORT = 8765
+
+
+def default_data_dir(env: Mapping[str, str], platform: str = sys.platform) -> Path:
+    """Where kura.db and the device token live."""
+    if explicit := env.get("KURA_DATA_DIR"):
+        return Path(explicit)
+    if platform == "win32":
+        base = env.get("LOCALAPPDATA")
+        return (Path(base) if base else Path.home() / "AppData" / "Local") / "Kura"
+    return Path.home() / ".local" / "share" / "kura"
 
 
 @dataclass(frozen=True)
 class Settings:
-    database_url: str
+    data_dir: Path
     # Identifies this worker in heartbeats and job locks; one worker per computer.
     worker_id: str
     # Seconds to wait before looking for work again when the queue is empty.
@@ -24,16 +38,17 @@ class Settings:
     llm_model: str | None = None
     # Seconds to wait for that writer before falling back to Claude.
     llm_timeout: float = 60.0
+    # The API always listens on 127.0.0.1:port; sync_host adds one more address
+    # (for example the PC's Tailscale IP) so the phone can reach it.
+    port: int = DEFAULT_PORT
+    sync_host: str | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
-        database_url = env.get("DATABASE_URL")
-        if not database_url:
-            raise ValueError(
-                "DATABASE_URL must be set to the Supabase Postgres connection string"
-            )
         return cls(
-            database_url=database_url,
+            data_dir=default_data_dir(env),
+            port=_port(env),
+            sync_host=env.get("KURA_SYNC_HOST") or None,
             worker_id=env.get("KURA_WORKER_ID") or socket.gethostname(),
             poll_interval=_seconds(env, "KURA_POLL_INTERVAL", cls.poll_interval),
             heartbeat_interval=_seconds(
@@ -45,6 +60,19 @@ class Settings:
             llm_model=env.get("KURA_LLM_MODEL") or None,
             llm_timeout=_seconds(env, "KURA_LLM_TIMEOUT", cls.llm_timeout),
         )
+
+
+def _port(env: Mapping[str, str]) -> int:
+    raw = env.get("KURA_PORT")
+    if raw is None:
+        return DEFAULT_PORT
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if not 1 <= value <= 65535:
+        raise ValueError(f"KURA_PORT must be a port number (1-65535), got {raw!r}")
+    return value
 
 
 def _seconds(env: Mapping[str, str], name: str, default: float) -> float:
