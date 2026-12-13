@@ -23,7 +23,9 @@ def app(store):
 
 @pytest.fixture
 def client(app):
-    return TestClient(app, client=("127.0.0.1", 50000))
+    return TestClient(
+        app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50000)
+    )
 
 
 @pytest.fixture
@@ -38,13 +40,39 @@ def bearer(token=TOKEN):
 # -- auth -------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("host", ["127.0.0.1:8765", "localhost:8765", "[::1]:8765"])
+def test_loopback_names_in_the_host_header_are_accepted(client, host):
+    assert client.get("/api/items", headers={"Host": host}).status_code == 200
+
+
+def test_a_rebound_hostname_cannot_read_the_loopback_api(client):
+    # DNS rebinding: a page on evil.example resolves its own name to 127.0.0.1
+    # and sends same-origin requests, which carry no Origin header.
+    response = client.get("/api/items", headers={"Host": "evil.example:8765"})
+    assert response.status_code == 403
+    assert response.json() == {"error": "forbidden_host"}
+
+
+def test_an_empty_token_never_authorizes_a_remote_request(store):
+    remote = TestClient(create_app(store, ""), client=("100.64.0.7", 50000))
+    assert (
+        remote.get("/api/items", headers={"Authorization": "Bearer "}).status_code
+        == 401
+    )
+
+
 def test_loopback_needs_no_token(client):
     assert client.get("/api/health").status_code == 200
 
 
 def test_ipv6_and_mapped_loopback_need_no_token(app):
     for host in ("::1", "::ffff:127.0.0.1"):
-        assert TestClient(app, client=(host, 1)).get("/api/health").status_code == 200
+        assert (
+            TestClient(app, base_url="http://localhost:8765", client=(host, 1))
+            .get("/api/health")
+            .status_code
+            == 200
+        )
 
 
 def test_a_remote_request_without_a_token_is_unauthorized(remote):

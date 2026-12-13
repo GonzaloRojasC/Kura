@@ -47,3 +47,12 @@ def test_a_bad_setting_exits_with_a_clear_message(tmp_path, monkeypatch, capsys)
 
     assert exit_info.value.code == 2
     assert "KURA_PORT" in capsys.readouterr().err
+
+
+def test_a_blank_token_file_gets_a_new_token(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "token").write_text("  \n", encoding="utf-8")
+    token = load_or_create_token(data)
+    assert len(token) >= 32
+    assert (data / "token").read_text(encoding="utf-8").strip() == token

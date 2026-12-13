@@ -46,7 +46,12 @@ def load_or_create_token(data_dir: Path) -> str:
     """The device token, created on first use in a file only the owner may read."""
     path = data_dir / TOKEN_FILE
     if path.exists():
-        return path.read_text(encoding="utf-8").strip()
+        token = path.read_text(encoding="utf-8").strip()
+        if token:
+            return token
+        # A blank file (a crash right after creating it, or a truncation) must
+        # never become an empty token that any "Bearer " header would match.
+        path.unlink()
     data_dir.mkdir(parents=True, exist_ok=True)
     token = secrets.token_urlsafe(32)
     # Created private from the start where the OS honors modes (Windows does not;
@@ -55,6 +60,17 @@ def load_or_create_token(data_dir: Path) -> str:
     with os.fdopen(fd, "w", encoding="utf-8") as file:
         file.write(token + "\n")
     return token
+
+
+LOOPBACK_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
+
+
+def host_name(host_header: str) -> str:
+    """The hostname of a Host header, without the port; IPv6 keeps its brackets."""
+    host = host_header.strip().lower()
+    if host.startswith("["):
+        return host[: host.find("]") + 1]
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
 
 
 def is_loopback(host: str | None) -> bool:
@@ -87,6 +103,12 @@ class AuthMiddleware:
             return
         client = scope.get("client")
         if client and is_loopback(client[0]):
+            # A page whose name was rebound to 127.0.0.1 sends same-origin
+            # requests with its own name in Host and no Origin header.
+            if host_name(headers.get("host", "")) not in LOOPBACK_HOSTNAMES:
+                response = JSONResponse({"error": "forbidden_host"}, status_code=403)
+                await response(scope, receive, send)
+                return
             origin = headers.get("origin")
             if origin is None or origin in ALLOWED_ORIGINS:
                 await self.app(scope, receive, send)
@@ -98,6 +120,8 @@ class AuthMiddleware:
 
     def _has_token(self, header: str) -> bool:
         scheme, _, value = header.partition(" ")
+        if not self.token:
+            return False
         return scheme.lower() == "bearer" and hmac.compare_digest(
             value.strip().encode(), self.token.encode()
         )
