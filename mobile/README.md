@@ -26,6 +26,8 @@ npm run sync             # every later web build: cap sync android + manifest pa
 # 3. build the APK
 cd android
 ./gradlew assembleDebug  # app/build/outputs/apk/debug/app-debug.apk
+# Needs JAVA_HOME = the JDK 21 folder. android/gradle.properties sets
+# android.overridePathCheck=true because this repo sits under a non-ASCII path.
 
 # 4. install (USB debugging on)
 adb install -r app/build/outputs/apk/debug/app-debug.apk
