@@ -1,6 +1,6 @@
-import type { LibraryItem } from "@/lib/library/items";
+import type { Item } from "@/lib/data";
 
-const STATUS_LABELS: Record<LibraryItem["status"], string> = {
+const STATUS_LABELS: Record<Item["status"], string> = {
   pending: "Waiting for your PC",
   processing: "Processing…",
   done: "Ready",
@@ -8,17 +8,19 @@ const STATUS_LABELS: Record<LibraryItem["status"], string> = {
 };
 
 interface ItemCardProps {
-  item: LibraryItem;
-  retrying: boolean;
+  item: Item;
+  busy: boolean;
   onRetry: (id: string) => void;
+  onDelete: (id: string) => void;
 }
 
 /** One saved link: what Kura learned about it, or why it failed. */
-export function ItemCard({ item, retrying, onRetry }: ItemCardProps) {
+export function ItemCard({ item, busy, onRetry, onDelete }: ItemCardProps) {
+  const label = item.title || item.canonical_url;
   return (
     <li className="flex gap-3 border-b border-neutral-700 py-3">
       {item.thumbnail_url && (
-        // Thumbnails come from any site until they are re-hosted (phase 1 leaves them remote).
+        // Thumbnails come from any site; they are not optimized in a static export.
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={item.thumbnail_url}
@@ -30,22 +32,35 @@ export function ItemCard({ item, retrying, onRetry }: ItemCardProps) {
       )}
       <div className="flex min-w-0 flex-col gap-1">
         <a href={item.url} target="_blank" rel="noreferrer noopener" className="font-medium underline">
-          {item.title || item.canonical_url}
+          {label}
         </a>
         <p className="text-sm text-neutral-400">
           {item.source} · {STATUS_LABELS[item.status]}
           {item.content_type && ` · ${item.content_type}`}
         </p>
         {item.summary && <p className="text-sm">{item.summary}</p>}
-        {item.tags.length > 0 && <p className="text-sm text-neutral-400">{item.tags.map((tag) => `#${tag}`).join(" ")}</p>}
+        {item.tags.length > 0 && (
+          <p className="text-sm text-neutral-400">{item.tags.map((tag) => `#${tag}`).join(" ")}</p>
+        )}
         {item.status === "failed" && (
           <p className="flex flex-wrap items-center gap-2 text-sm">
             <span className="text-red-400">{item.last_error ?? "Something went wrong."}</span>
-            <button type="button" className="underline" disabled={retrying} onClick={() => onRetry(item.id)}>
-              {retrying ? "Retrying…" : "Retry"}
+            <button type="button" className="underline" disabled={busy} onClick={() => onRetry(item.id)}>
+              {busy ? "Working…" : "Retry"}
             </button>
           </p>
         )}
+        <p className="text-sm">
+          <button
+            type="button"
+            className="underline"
+            disabled={busy}
+            aria-label={`Delete ${label}`}
+            onClick={() => onDelete(item.id)}
+          >
+            Delete
+          </button>
+        </p>
       </div>
     </li>
   );

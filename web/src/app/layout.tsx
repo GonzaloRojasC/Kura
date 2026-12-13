@@ -1,4 +1,4 @@
-import type { Metadata, Viewport } from "next";
+import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -15,10 +15,6 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Kura",
   description: "Your personal library of shared links.",
-};
-
-export const viewport: Viewport = {
-  themeColor: "#111827",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
