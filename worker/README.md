@@ -33,7 +33,8 @@ uv run pytest                      # no network, no Claude calls
 Loopback requests (`127.0.0.1`) need no token. Any other request needs
 `Authorization: Bearer <token>`; the token is created on first start in the data
 directory and printed by `kura-server token`. Browser pages from origins other
-than the Kura apps (Tauri, Capacitor, `localhost`) are refused. The contract is in
+than the Kura apps (Tauri, Capacitor, `localhost`) are refused, and so are loopback
+requests whose `Host` is not a loopback name (DNS rebinding). The contract is in
 `odd/tasks/phase-3-local-first.md`:
 
 - `GET /api/health`, `GET|POST /api/items`, `GET|DELETE /api/items/{id}`,
