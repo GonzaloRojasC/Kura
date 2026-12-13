@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 
 import {
   applyChangesToResults,
+  asLocalBackend,
   describeError,
   finishLoad,
   getBackend,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/data";
 
 import { ItemCard } from "./item-card";
+import { SyncBar } from "./sync-bar";
 import { WorkerBadge } from "./worker-badge";
 
 const SEARCH_DELAY_MS = 300;
@@ -156,10 +158,12 @@ export function Library() {
     [act],
   );
 
+  const local = asLocalBackend(getBackend());
   const searching = query.trim() !== "";
   const shown = searching && search ? search.items : list.items;
   return (
     <section className="flex flex-col gap-3">
+      {local && <SyncBar backend={local} />}
       <WorkerBadge status={pcStatus(health, now)} />
       <form onSubmit={save} className="flex gap-2">
         <input

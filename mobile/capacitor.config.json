@@ -1,0 +1,9 @@
+{
+  "appId": "app.kura.mobile",
+  "appName": "Kura",
+  "webDir": "../web/out",
+  "plugins": {
+    "CapacitorHttp": { "enabled": true },
+    "CapacitorSQLite": { "androidIsEncryption": false }
+  }
+}

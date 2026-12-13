@@ -36,10 +36,10 @@ JSON over HTTP. `Item` = `{id, url, canonical_url, source, status, last_error, c
 |----|-------|-------|--------|--------|
 | T1 | S3, S4, S5, S9 | delegated (parallel with T2) | done, verified | 737f17b, 0ff7d5f, eda9610 |
 | T2 | S8 | delegated (parallel with T1) | done | f165c54, 21b9b69 |
-| T3 | S6 | inline | in progress | |
-| T4 | S7, S8 | delegated (parallel with T3) | in progress | |
-| T5 | S9, S1 | inline | pending | |
-| T6 | S10 | inline | pending | |
+| T3 | S6 | inline | done | c974751 |
+| T4 | S7, S8 | delegated (parallel with T3) | code done; APK build waits for the Android SDK | cd004d7, 8bfc45a |
+| T5 | S9, S1 | user runs the import (data dir is private to this agent's app) | pending user | |
+| T6 | S10 | inline | done | cdd24a9 |
 
 Route evidence: T1 (Python backend) and T2 (web data layer and static export) are independent units with disjoint surfaces (`worker/` vs `web/`), each several hundred lines, launched together; the parent context is also past the long-session backstop.
 
@@ -52,3 +52,6 @@ Route evidence: T1 (Python backend) and T2 (web data layer and static export) ar
 - L5 (2026-12-12): user authorized toolchain installs ("Sí, instalalas"): VS 2022 Build Tools (C++), Rustup, OpenJDK 21, Android Studio, Tailscale via winget, running.
 - L6 (2026-12-12): independent verifier on T1: S3, S5, S9, contract and queue PASS; S4 FAIL with two blockers — B1 DNS rebinding (loopback request with a foreign Host and no Origin got 200), B2 blank token file let "Bearer " through from any address. Fixed in eda9610 (loopback needs a loopback Host name, 403 `forbidden_host`; blank token file is regenerated and an empty token never authorizes); RED observed for the 3 new tests, then 291 passed; verifier probe rechecked: Host evil.com → 403, "Bearer " → 401. Non-blocking notes kept: token file mode is not enforced on Windows; `POST /api/items` with a tombstoned id recreates the item (desktop explicit capture); web client maps every 400 to `invalid_url`; a same-machine reverse proxy (e.g. `tailscale serve`) would make remote clients look like loopback — do not use it, bind `KURA_SYNC_HOST` instead.
 - L7 (2026-12-12): all toolchains installed (VS Build Tools C++, Rust stable MSVC, OpenJDK 21, Android Studio, Tailscale). T3 desktop: Tauri 2 (stable; 3.x is alpha) in `desktop/`, inline. T4 Android delegated in parallel (surfaces `mobile/`, `web/`).
+- L8 (2026-12-12): T3 done in c974751 — Tauri 2 `desktop/`, launcher with 6 cargo tests (written with the code, no RED observed). Smoke on a scratch data dir: opening the release exe started kura-server hidden; the window polled `/api/sync` and `/api/health` (CORS from the Tauri origin OK); a captured link reached `done` with a real Claude summary; closing the window left the server answering; reopening it started no second server (one "Started server process" in the log). NSIS installer 2.13 MiB.
+- L9 (2026-12-12): T4 code done (writer: 101 web tests, RED observed for local backend, share parser, address normalization). Capacitor 9 CLI needs Node >=24; the parent switched to Capacitor 8.7 (Node >=22) and share-target 8.0.70 instead of installing Node 24; `cap add android` + manifest patch OK (SEND text/plain filter, cleartext). `gradlew assembleDebug` not run: Android SDK missing until the user completes the Android Studio first-run wizard. Untested on device: share listener, SQLite plugin calls.
+- L10 (2026-12-12): T6 README rewritten (architecture, setup, pairing, sync, import, tests); `supabase/` and `.vercelignore` removed; leftover local Supabase CLI state ignored via `.gitignore`.

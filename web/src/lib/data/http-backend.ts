@@ -12,7 +12,7 @@ import type {
 export const POLL_INTERVAL_MS = 2000;
 const DEFAULT_LIMIT = 100;
 
-type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 export interface HttpBackendOptions {
   /** Base URL of kura-server, e.g. `http://127.0.0.1:8765`. */
@@ -94,26 +94,38 @@ export class HttpBackend implements KuraBackend {
     };
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = {};
-    if (this.token) headers.authorization = `Bearer ${this.token}`;
-    if (body !== undefined) headers["content-type"] = "application/json";
-
-    let response: Response;
-    try {
-      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-    } catch (cause) {
-      throw new KuraError("network", cause instanceof Error ? cause.message : "Network error");
-    }
-
-    if (!response.ok) throw await failure(response);
-    if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
+  private request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return pcRequest<T>(this.fetchImpl, { baseUrl: this.baseUrl, token: this.token }, method, path, body);
   }
+}
+
+
+/** One JSON call to kura-server; failures become typed `KuraError`s. */
+export async function pcRequest<T>(
+  fetchImpl: FetchLike,
+  target: { baseUrl: string; token?: string },
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (target.token) headers.authorization = `Bearer ${target.token}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+
+  let response: Response;
+  try {
+    response = await fetchImpl(`${target.baseUrl}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (cause) {
+    throw new KuraError("network", cause instanceof Error ? cause.message : "Network error");
+  }
+
+  if (!response.ok) throw await failure(response);
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
 }
 
 async function failure(response: Response): Promise<KuraError> {

@@ -1,0 +1,107 @@
+/**
+ * The phone's `LocalStore` on SQLite (@capacitor-community/sqlite). Only used
+ * inside the Android app: the plugin is imported on first use, so the desktop
+ * build never loads it. Not unit-tested (it needs a device); the sync logic is
+ * tested through `MemoryStore`.
+ *
+ * Schema: `items` keeps each item's light fields as JSON next to its id, rev
+ * and creation time; `queue` holds changes the PC has not acknowledged yet;
+ * `meta` holds settings, `last_rev` and `last_synced_at`. The full text is
+ * never stored on the phone.
+ */
+
+import type { SQLiteDBConnection } from "@capacitor-community/sqlite";
+
+import type { LocalStore, NewQueueEntry, QueueEntry, StoreCommit } from "./local-store";
+import type { Item } from "./types";
+
+const DB_NAME = "kura";
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS items (
+  id TEXT PRIMARY KEY NOT NULL,
+  rev INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS queue (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  payload TEXT NOT NULL
+);
+`;
+
+export class SqliteStore implements LocalStore {
+  private connection: Promise<SQLiteDBConnection> | null = null;
+
+  private db(): Promise<SQLiteDBConnection> {
+    this.connection ??= open().catch((error: unknown) => {
+      this.connection = null; // let the next call try again
+      throw error;
+    });
+    return this.connection;
+  }
+
+  async getMeta(key: string): Promise<string | null> {
+    const db = await this.db();
+    const { values } = await db.query("SELECT value FROM meta WHERE key = ?", [key]);
+    return values?.[0]?.value ?? null;
+  }
+
+  async listItems(): Promise<Item[]> {
+    const db = await this.db();
+    const { values } = await db.query("SELECT json FROM items");
+    return (values ?? []).map((row) => JSON.parse(row.json) as Item);
+  }
+
+  async getItem(id: string): Promise<Item | null> {
+    const db = await this.db();
+    const { values } = await db.query("SELECT json FROM items WHERE id = ?", [id]);
+    return values?.[0] ? (JSON.parse(values[0].json) as Item) : null;
+  }
+
+  async listQueue(): Promise<QueueEntry[]> {
+    const db = await this.db();
+    const { values } = await db.query("SELECT seq, payload FROM queue ORDER BY seq");
+    return (values ?? []).map((row) => ({ ...JSON.parse(row.payload), seq: row.seq }) as QueueEntry);
+  }
+
+  async commit(change: StoreCommit): Promise<void> {
+    const set: { statement: string; values: unknown[] }[] = [];
+    for (const item of change.put ?? []) {
+      set.push({
+        statement: "INSERT OR REPLACE INTO items (id, rev, created_at, json) VALUES (?, ?, ?, ?)",
+        values: [item.id, item.rev, item.created_at, JSON.stringify(item)],
+      });
+    }
+    for (const id of change.remove ?? []) set.push({ statement: "DELETE FROM items WHERE id = ?", values: [id] });
+    for (const entry of change.enqueue ?? []) {
+      set.push({ statement: "INSERT INTO queue (payload) VALUES (?)", values: [JSON.stringify(entry satisfies NewQueueEntry)] });
+    }
+    for (const seq of change.dequeue ?? []) set.push({ statement: "DELETE FROM queue WHERE seq = ?", values: [seq] });
+    for (const [key, value] of Object.entries(change.meta ?? {})) {
+      set.push({ statement: "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", values: [key, value] });
+    }
+    if (set.length === 0) return;
+    const db = await this.db();
+    // One transaction: a sync interrupted halfway leaves the previous state.
+    await db.executeSet(set, true);
+  }
+}
+
+async function open(): Promise<SQLiteDBConnection> {
+  const { CapacitorSQLite, SQLiteConnection } = await import("@capacitor-community/sqlite");
+  const sqlite = new SQLiteConnection(CapacitorSQLite);
+  const consistent = (await sqlite.checkConnectionsConsistency()).result;
+  const exists = (await sqlite.isConnection(DB_NAME, false)).result;
+  const db =
+    consistent && exists
+      ? await sqlite.retrieveConnection(DB_NAME, false)
+      : await sqlite.createConnection(DB_NAME, false, "no-encryption", 1, false);
+  await db.open();
+  await db.execute(SCHEMA);
+  return db;
+}

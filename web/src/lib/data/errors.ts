@@ -3,6 +3,7 @@ export type KuraErrorCode =
   | "not_found"
   | "not_failed"
   | "unauthorized"
+  | "not_configured"
   | "network"
   | "server";
 
@@ -35,6 +36,8 @@ export function describeError(error: unknown): string {
         return "Only failed items can be retried.";
       case "unauthorized":
         return "Kura on this PC rejected the device token.";
+      case "not_configured":
+        return "Set your PC address and device token in Settings first.";
       default:
         return `Kura on this PC returned an error${error.status ? ` (${error.status})` : ""}.`;
     }

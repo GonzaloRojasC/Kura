@@ -17,6 +17,8 @@ interface ItemCardProps {
 /** One saved link: what Kura learned about it, or why it failed. */
 export function ItemCard({ item, busy, onRetry, onDelete }: ItemCardProps) {
   const label = item.title || item.canonical_url;
+  // Items made on the phone have no revision until the PC has them.
+  const unsynced = item.rev === 0;
   return (
     <li className="flex gap-3 border-b border-neutral-700 py-3">
       {item.thumbnail_url && (
@@ -35,7 +37,7 @@ export function ItemCard({ item, busy, onRetry, onDelete }: ItemCardProps) {
           {label}
         </a>
         <p className="text-sm text-neutral-400">
-          {item.source} · {STATUS_LABELS[item.status]}
+          {item.source} · {unsynced ? "Saved on this phone, not synced yet" : STATUS_LABELS[item.status]}
           {item.content_type && ` · ${item.content_type}`}
         </p>
         {item.summary && <p className="text-sm">{item.summary}</p>}
