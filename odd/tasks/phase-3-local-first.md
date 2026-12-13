@@ -37,8 +37,8 @@ JSON over HTTP. `Item` = `{id, url, canonical_url, source, status, last_error, c
 | T1 | S3, S4, S5, S9 | delegated (parallel with T2) | done, verified | 737f17b, 0ff7d5f, eda9610 |
 | T2 | S8 | delegated (parallel with T1) | done | f165c54, 21b9b69 |
 | T3 | S6 | inline | done | c974751 |
-| T4 | S7, S8 | delegated (parallel with T3) | code done; APK build waits for the Android SDK | cd004d7, 8bfc45a |
-| T5 | S9, S1 | user runs the import (data dir is private to this agent's app) | pending user | |
+| T4 | S7, S8 | delegated (parallel with T3) | done; share sheet on device pending user check | cd004d7, 8bfc45a, d9870de |
+| T5 | S9, S1 | inline, in the user's terminal | done | — |
 | T6 | S10 | inline | done | cdd24a9 |
 
 Route evidence: T1 (Python backend) and T2 (web data layer and static export) are independent units with disjoint surfaces (`worker/` vs `web/`), each several hundred lines, launched together; the parent context is also past the long-session backstop.
@@ -55,3 +55,5 @@ Route evidence: T1 (Python backend) and T2 (web data layer and static export) ar
 - L8 (2026-12-12): T3 done in c974751 — Tauri 2 `desktop/`, launcher with 6 cargo tests (written with the code, no RED observed). Smoke on a scratch data dir: opening the release exe started kura-server hidden; the window polled `/api/sync` and `/api/health` (CORS from the Tauri origin OK); a captured link reached `done` with a real Claude summary; closing the window left the server answering; reopening it started no second server (one "Started server process" in the log). NSIS installer 2.13 MiB.
 - L9 (2026-12-12): T4 code done (writer: 101 web tests, RED observed for local backend, share parser, address normalization). Capacitor 9 CLI needs Node >=24; the parent switched to Capacitor 8.7 (Node >=22) and share-target 8.0.70 instead of installing Node 24; `cap add android` + manifest patch OK (SEND text/plain filter, cleartext). `gradlew assembleDebug` not run: Android SDK missing until the user completes the Android Studio first-run wizard. Untested on device: share listener, SQLite plugin calls.
 - L10 (2026-12-12): T6 README rewritten (architecture, setup, pairing, sync, import, tests); `supabase/` and `.vercelignore` removed; leftover local Supabase CLI state ignored via `.gitignore`.
+- L11 (2026-12-12): APK built (13 MB) after `android.overridePathCheck=true` (repo path has "Ó"); user installed it by hand. In the user's own terminal: `KURA_SYNC_HOST=100.101.89.120` set as a user environment variable (`.env` is off-limits to the agent); desktop app installed silently to `%LOCALAPPDATA%\Programs\Kura` because the NSIS default `%LOCALAPPDATA%\Kura` is also the data directory; server answered on the Tailscale IP; `import-supabase` imported 2 items (both `done`); token copied to the clipboard without being shown. User (verbatim): "listo, ya lo pegué y sincronizó".
+- L12 (2026-12-12): follow-up — the installer's default folder equals the data directory; move one of them (installer `/D` or a different default data dir) before others install it.
