@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Kura</string>
+    <string name="title_activity_main">Kura</string>
+    <string name="package_name">app.kura.mobile</string>
+    <string name="custom_url_scheme">app.kura.mobile</string>
+</resources>

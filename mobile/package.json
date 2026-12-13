@@ -1,0 +1,23 @@
+{
+  "name": "kura-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Capacitor Android shell for the Kura web UI",
+  "scripts": {
+    "build:web": "npm --prefix ../web run build",
+    "add:android": "cap add android && node scripts/patch-android.mjs",
+    "sync": "cap sync android && node scripts/patch-android.mjs"
+  },
+  "dependencies": {
+    "@capacitor-community/sqlite": "^8.1.1",
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
+    "@capgo/capacitor-share-target": "^8.0.70"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

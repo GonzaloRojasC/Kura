@@ -27,3 +27,6 @@ Thumbs.db
 
 # Vercel CLI link
 .vercel/
+
+# Local state left by the old Supabase CLI (may hold secrets)
+supabase/
