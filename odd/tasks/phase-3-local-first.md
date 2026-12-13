@@ -34,10 +34,10 @@ JSON over HTTP. `Item` = `{id, url, canonical_url, source, status, last_error, c
 
 | ID | Specs | Route | Status | Commit |
 |----|-------|-------|--------|--------|
-| T1 | S3, S4, S5, S9 | delegated (parallel with T2) | done, independent verification running | 737f17b, 0ff7d5f |
+| T1 | S3, S4, S5, S9 | delegated (parallel with T2) | done, verified | 737f17b, 0ff7d5f, eda9610 |
 | T2 | S8 | delegated (parallel with T1) | done | f165c54, 21b9b69 |
-| T3 | S6 | pending toolchain (Rust + MSVC build tools) | pending | |
-| T4 | S7, S8 | pending toolchain (Android SDK, JDK 21) | pending | |
+| T3 | S6 | inline | in progress | |
+| T4 | S7, S8 | delegated (parallel with T3) | in progress | |
 | T5 | S9, S1 | inline | pending | |
 | T6 | S10 | inline | pending | |
 
@@ -50,3 +50,5 @@ Route evidence: T1 (Python backend) and T2 (web data layer and static export) ar
 - L3 (2026-12-12): assumptions — the phone keeps light fields only (full text stays on the PC, fetched on demand); the PC is the single authority, so no merge conflicts; Spanish stemming is replaced by FTS5 accent-insensitive matching. Toolchains missing on the PC: Rust, Android SDK, Tailscale (Java 24 present; Android needs JDK 21); installs need the user's permission.
 - L4 (2026-12-12): T2 done — static export, `KuraBackend` + `HttpBackend` (mocked fetch tests), merge/status helpers; Supabase, login, share page, capture route and PWA manifest removed. web: 76 tests, lint, tsc, build OK. T1 done — `store.py` (one sqlite3 connection behind an RLock, `begin immediate` writes, global rev per item change, tombstones), SQLite queue with phase-1 rules, `server.py` (Starlette/uvicorn, loopback without token, bearer otherwise, CORS allow-list, 403 for loopback with unknown Origin), `kura-server run|token|import-supabase`, Python port of URL normalization. worker: 285 tests, ruff clean; smoke run on a temp data dir OK. Gaps: store.py written before its tests (no RED); import-supabase psycopg fetch untested against a live DB. Note: on this PC, folders this app creates under %LOCALAPPDATA% are private to the app, so the real data dir must be created by the user's own processes (desktop app or their terminal).
 - L5 (2026-12-12): user authorized toolchain installs ("Sí, instalalas"): VS 2022 Build Tools (C++), Rustup, OpenJDK 21, Android Studio, Tailscale via winget, running.
+- L6 (2026-12-12): independent verifier on T1: S3, S5, S9, contract and queue PASS; S4 FAIL with two blockers — B1 DNS rebinding (loopback request with a foreign Host and no Origin got 200), B2 blank token file let "Bearer " through from any address. Fixed in eda9610 (loopback needs a loopback Host name, 403 `forbidden_host`; blank token file is regenerated and an empty token never authorizes); RED observed for the 3 new tests, then 291 passed; verifier probe rechecked: Host evil.com → 403, "Bearer " → 401. Non-blocking notes kept: token file mode is not enforced on Windows; `POST /api/items` with a tombstoned id recreates the item (desktop explicit capture); web client maps every 400 to `invalid_url`; a same-machine reverse proxy (e.g. `tailscale serve`) would make remote clients look like loopback — do not use it, bind `KURA_SYNC_HOST` instead.
+- L7 (2026-12-12): all toolchains installed (VS Build Tools C++, Rust stable MSVC, OpenJDK 21, Android Studio, Tailscale). T3 desktop: Tauri 2 (stable; 3.x is alpha) in `desktop/`, inline. T4 Android delegated in parallel (surfaces `mobile/`, `web/`).
