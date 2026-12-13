@@ -1,6 +1,6 @@
 # Kura for Android
 
-A Capacitor 9 shell around the same web UI as the desktop app (`../web`, static export). The phone keeps its own SQLite copy of the library (light fields only; the full text stays on the PC), queues what you save offline, and syncs with the PC over Tailscale, like Anki.
+A Capacitor 8 shell around the same web UI as the desktop app (`../web`, static export). The phone keeps its own SQLite copy of the library (light fields only; the full text stays on the PC), queues what you save offline, and syncs with the PC over Tailscale, like Anki.
 
 - Share sheet: Kura appears when you share a link (text/plain) from YouTube or a browser. Plugin: `@capgo/capacitor-share-target` 9 (its major version tracks Capacitor and it retains a share received before the UI starts).
 - Storage: `@capacitor-community/sqlite` (tables `items`, `queue`, `meta`).
@@ -8,7 +8,7 @@ A Capacitor 9 shell around the same web UI as the desktop app (`../web`, static 
 
 ## Requirements
 
-- Node.js 24 or newer (the Capacitor 9 CLI refuses older versions).
+- Node.js 22 or newer (Capacitor 8; Capacitor 9 would need Node 24).
 - JDK 21 (`JAVA_HOME` pointing at it) and the Android SDK (install Android Studio and finish its first-run wizard; it installs the SDK and sets up `ANDROID_HOME`).
 - A phone with USB debugging, or an emulator.
 
