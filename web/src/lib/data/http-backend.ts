@@ -1,0 +1,135 @@
+import { KuraError, type KuraErrorCode } from "./errors";
+import type {
+  CaptureResult,
+  Health,
+  Item,
+  ItemDetail,
+  KuraBackend,
+  ListOptions,
+  SyncResult,
+} from "./types";
+
+export const POLL_INTERVAL_MS = 2000;
+const DEFAULT_LIMIT = 100;
+
+type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+export interface HttpBackendOptions {
+  /** Base URL of kura-server, e.g. `http://127.0.0.1:8765`. */
+  baseUrl: string;
+  /** Device token; only needed when the PC is reached from another machine. */
+  token?: string;
+  fetch?: FetchLike;
+}
+
+/** Talks to kura-server over HTTP (the desktop app and any browser on the PC). */
+export class HttpBackend implements KuraBackend {
+  private readonly baseUrl: string;
+  private readonly token?: string;
+  private readonly fetchImpl: FetchLike;
+  /** The newest revision pulled so far; the next pull asks for everything after it. */
+  private rev = 0;
+
+  constructor(options: HttpBackendOptions) {
+    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    this.token = options.token || undefined;
+    this.fetchImpl = options.fetch ?? ((url, init) => fetch(url, init));
+  }
+
+  health(): Promise<Health> {
+    return this.request<Health>("GET", "/api/health");
+  }
+
+  async listItems(options: ListOptions = {}): Promise<Item[]> {
+    const params = new URLSearchParams();
+    if (options.q) params.set("q", options.q);
+    params.set("limit", String(options.limit ?? DEFAULT_LIMIT));
+    const body = await this.request<{ items: Item[] }>("GET", `/api/items?${params}`);
+    return body.items;
+  }
+
+  getItem(id: string): Promise<ItemDetail> {
+    return this.request<ItemDetail>("GET", `/api/items/${encodeURIComponent(id)}`);
+  }
+
+  capture(url: string): Promise<CaptureResult> {
+    return this.request<CaptureResult>("POST", "/api/items", {
+      url,
+      captured_from: "desktop",
+      id: crypto.randomUUID(),
+    });
+  }
+
+  async retry(id: string): Promise<Item> {
+    const body = await this.request<{ item: Item }>("POST", `/api/items/${encodeURIComponent(id)}/retry`);
+    return body.item;
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.request<void>("DELETE", `/api/items/${encodeURIComponent(id)}`);
+  }
+
+  async sync(): Promise<SyncResult> {
+    const result = await this.request<SyncResult>("GET", `/api/sync?since=${this.rev}`);
+    this.rev = Math.max(this.rev, result.rev);
+    return result;
+  }
+
+  subscribe(onChange: (changes: SyncResult) => void, onError?: (error: unknown) => void): () => void {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const changes = await this.sync();
+        if (active) onChange(changes);
+      } catch (error) {
+        if (active) onError?.(error);
+      }
+      if (active) timer = setTimeout(poll, POLL_INTERVAL_MS);
+    };
+    void poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = {};
+    if (this.token) headers.authorization = `Bearer ${this.token}`;
+    if (body !== undefined) headers["content-type"] = "application/json";
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (cause) {
+      throw new KuraError("network", cause instanceof Error ? cause.message : "Network error");
+    }
+
+    if (!response.ok) throw await failure(response);
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  }
+}
+
+async function failure(response: Response): Promise<KuraError> {
+  let apiError: unknown;
+  try {
+    apiError = ((await response.json()) as { error?: unknown }).error;
+  } catch {
+    apiError = undefined;
+  }
+  const known: Partial<Record<number, KuraErrorCode>> = {
+    400: "invalid_url",
+    401: "unauthorized",
+    404: "not_found",
+    409: "not_failed",
+  };
+  const code = known[response.status];
+  if (code) return new KuraError(code, typeof apiError === "string" ? apiError : code, response.status);
+  return new KuraError("server", `Server error (${response.status})`, response.status);
+}
