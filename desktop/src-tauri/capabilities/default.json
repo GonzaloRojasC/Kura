@@ -1,7 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window needs no Tauri commands: it talks to kura-server over HTTP.",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "description": "The main window talks to kura-server over HTTP; it only needs to drive its own frameless window.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-is-maximized"
+  ]
 }

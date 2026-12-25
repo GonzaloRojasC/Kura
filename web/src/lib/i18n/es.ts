@@ -4,6 +4,12 @@
  */
 export const ES = {
   appName: "KURA",
+  window: {
+    minimize: "Minimizar",
+    maximize: "Maximizar",
+    restore: "Restaurar",
+    close: "Cerrar",
+  },
   nav: {
     library: "BIBLIOTECA",
     spacesSection: "ESPACIOS",

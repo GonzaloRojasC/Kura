@@ -29,6 +29,7 @@ import { SyncBar } from "./sync-bar";
 import { Backdrop } from "./ui/backdrop";
 import { CreateForm, CreateMenu } from "./ui/create-menu";
 import { Detail } from "./ui/detail";
+import { TitleBar, useDesktopShell } from "./ui/title-bar";
 import { Filters } from "./ui/filters";
 import { Icon, Mark } from "./ui/icons";
 import { Flip, gsap, isPhoneLayout, prefersReducedMotion, useGSAP } from "./ui/motion";
@@ -279,6 +280,7 @@ export function Library() {
   const closePanel = () => setPanel(null);
 
   const main = useRef<HTMLElement>(null);
+  const shell = useDesktopShell();
   const bento = useRef<HTMLDivElement>(null);
   const tiles = () => bento.current?.querySelectorAll<HTMLElement>(".k-tile") ?? [];
 
@@ -371,7 +373,8 @@ export function Library() {
   return (
     <>
       <Backdrop />
-      <div className="k-app">
+      {shell && <TitleBar />}
+      <div className={`k-app${shell ? " with-titlebar" : ""}`}>
         <Sidebar spaces={spaces} view={view} onView={goTo} status={pcStatus(health, now)} now={now} onDevices={desktop ? () => setPanel("devices") : null} />
         <main ref={main} className="k-main">
           <div className="k-phone-only" style={{ alignItems: "center", gap: 10, marginBottom: 14 }}>

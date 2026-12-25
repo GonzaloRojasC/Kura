@@ -189,7 +189,7 @@
 
 /* Articles and links without a thumbnail: a generated warm cover. */
 .k-tile.cover {
-  display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; padding: 16px;
+  display: flex; flex-direction: column; justify-content: safe flex-end; gap: 8px; padding: 52px 16px 16px;
   background: radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--c2) 38%, transparent), transparent 62%), linear-gradient(165deg, var(--c1), #111 78%);
 }
 .k-tile.cover::before {
@@ -205,7 +205,7 @@
 .k-tile.cover .k-more { max-height: 0; opacity: 0; overflow: hidden; border-top: 1px solid var(--line); }
 .k-tile.cover .k-more .k-row { margin-top: 8px; }
 .k-tile.cover.has-badge { padding-bottom: 42px; }
-@media (max-width: 767px), (hover: none) and (max-height: 600px) { .k-headline { font-size: 14px; } .k-tile.cover { padding: 12px; } .k-initial { font-size: 36px; } }
+@media (max-width: 767px), (hover: none) and (max-height: 600px) { .k-headline { font-size: 14px; } .k-tile.cover { padding: 44px 12px 12px; } .k-initial { font-size: 36px; } }
 
 /* Being processed: a dark card at its final size with a warm glow that breathes. */
 .k-tile.loading { background: #111; }
@@ -319,7 +319,11 @@
 
 /* Phone: a band of the app background behind the status bar, so scrolled content never sits under the clock. */
 @media (max-width: 767px), (hover: none) and (max-height: 600px) {
-  .k-app::before { content: ""; position: fixed; z-index: 29; top: 0; left: 0; right: 0; height: var(--sat); pointer-events: none; background: rgba(10, 10, 10, 0.94); }
+  .k-app::before {
+    content: ""; position: fixed; z-index: 29; top: 0; left: 0; right: 0; height: calc(var(--sat) + 14px); pointer-events: none;
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent); mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  }
 }
 
 /* Create forms: room between the field and its buttons. */
@@ -328,3 +332,13 @@
 /* Renaming a space: the field on its own line, the buttons under it. */
 form.k-space-actions { flex-wrap: wrap; gap: 10px; }
 form.k-space-actions .k-field { flex: 1 1 100%; }
+
+/* Desktop app: our own title bar over the background; only the window buttons stand out. */
+.k-titlebar { position: fixed; z-index: 60; top: 0; left: 0; right: 0; height: 32px; display: flex; justify-content: flex-end; }
+.k-winbtns { display: flex; height: 100%; }
+.k-winbtns button { width: 46px; height: 100%; display: grid; place-items: center; color: #d8d8d8; transition: background 0.15s ease, color 0.15s ease; }
+.k-winbtns button:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.k-winbtns button.close:hover { background: #c42b1c; }
+.k-winbtns svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; shape-rendering: crispEdges; }
+.k-app.with-titlebar { padding-top: 32px; }
+.k-tile.cover:hover .k-headline, .k-tile.cover:focus-visible .k-headline { -webkit-line-clamp: 2; }
