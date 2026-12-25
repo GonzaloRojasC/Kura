@@ -170,9 +170,15 @@
 
 /* Title always on a dark gradient at the bottom of the thumbnail, so it reads on any image. */
 .k-info {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 44px 14px 12px; pointer-events: none;
-  background: linear-gradient(to top, rgba(6, 6, 6, 0.92) 0%, rgba(6, 6, 6, 0.7) 45%, rgba(6, 6, 6, 0) 100%);
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 52px 14px 12px; pointer-events: none; isolation: isolate;
+  background: linear-gradient(to top, rgba(5, 5, 5, 0.97) 0%, rgba(5, 5, 5, 0.88) 38%, rgba(5, 5, 5, 0.45) 72%, rgba(5, 5, 5, 0) 100%);
 }
+/* Desktop: the image behind the title is also blurred, fading in from the top of the gradient. */
+.k-info::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  -webkit-mask-image: linear-gradient(to top, #000 45%, transparent); mask-image: linear-gradient(to top, #000 45%, transparent);
+}
+.k-info h4 { text-shadow: 0 1px 10px rgba(0, 0, 0, 0.75); }
 .k-tile:not(.cover) .k-badge { top: 9px; bottom: auto; }
 .k-info h4 { font-size: 14px; font-weight: 600; line-height: 1.3; color: #f4f4f4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .k-row { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font: 11px var(--mono); color: var(--muted); }
@@ -384,3 +390,6 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
   .k-tabbar { background: rgba(21, 21, 21, 0.97); }
   .k-tile { contain: layout paint; }
 }
+
+/* Phone: same darker gradient, without the live blur. */
+@media (max-width: 767px), (hover: none) and (max-height: 600px) { .k-info::before { display: none; } }

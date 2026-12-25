@@ -323,6 +323,7 @@ export function Library() {
   // Filtering inside a view: tiles that stay glide to their new place, new ones grow in.
   const flipState = useRef<Flip.FlipState | null>(null);
   const flipping = useRef<gsap.core.Timeline | null>(null);
+  const leaving = useRef(new Map<string, { rect: DOMRect; node: HTMLElement }>());
   /** Called from the filter handlers, before the state changes, to remember where each tile was. */
   const rememberTiles = () => {
     flipping.current?.progress(1).kill();
@@ -335,13 +336,30 @@ export function Library() {
       if (above < 0) scroller.scrollTop += above - 12;
     }
     const current = bento.current?.querySelectorAll<HTMLElement>(".k-tile");
-    if (!prefersReducedMotion() && current?.length) flipState.current = Flip.getState(current);
+    if (prefersReducedMotion() || !current?.length) return;
+    flipState.current = Flip.getState(current);
+    // Keep a copy of every tile where it sits now: the ones the new filter drops leave from there.
+    leaving.current = new Map(
+      Array.from(current, (tile) => [tile.dataset.flipId ?? "", { rect: tile.getBoundingClientRect(), node: tile.cloneNode(true) as HTMLElement }]),
+    );
   };
   useLayoutEffect(() => {
     const state = flipState.current;
     flipState.current = null;
     if (!state) return;
     flipping.current?.progress(1).kill();
+    // Tiles the filter removed: a fixed copy at their old place shrinks and fades out.
+    const present = new Set(Array.from(tiles(), (tile) => tile.dataset.flipId));
+    for (const [id, { rect, node }] of leaving.current) {
+      if (present.has(id)) continue;
+      Object.assign(node.style, {
+        position: "fixed", left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`,
+        margin: "0", zIndex: "5", pointerEvents: "none",
+      });
+      document.body.appendChild(node);
+      gsap.to(node, { opacity: 0, scale: 0.82, y: 12, duration: 0.38, ease: "power2.in", onComplete: () => node.remove() });
+    }
+    leaving.current = new Map();
     // Tiles stay in the grid (no absolute positioning): an interrupted reflow can never leave
     // them floating over the cards above.
     flipping.current = Flip.from(state, {
