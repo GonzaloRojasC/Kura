@@ -1,5 +1,6 @@
 """Spaces and the Inbox through the HTTP API (odd/tasks/phase-5-organization.md)."""
 
+import json
 import sqlite3
 
 import pytest
@@ -498,3 +499,20 @@ def test_a_library_without_spaces_is_migrated(tmp_path, clock):
     put = pc.put(f"/api/items/{UUID_A}/spaces", json={"space_ids": [SPACE_A]})
     assert put.json()["item"]["space_ids"] == [SPACE_A]
     store.close()
+
+
+@pytest.mark.parametrize("key", ["retries", "deletes"])
+def test_a_push_with_an_id_that_is_not_text_is_refused_not_crashed(key):
+    client = TestClient(
+        create_app(Store(":memory:")),
+        base_url="http://127.0.0.1",
+        client=("127.0.0.1", 5),
+        raise_server_exceptions=False,
+    )
+    answer = client.post(
+        "/api/sync",
+        content=json.dumps({key: ["\ud800"]}),
+        headers={"content-type": "application/json"},
+    )
+    assert answer.status_code == 400
+    assert answer.json() == {"error": "invalid_body"}

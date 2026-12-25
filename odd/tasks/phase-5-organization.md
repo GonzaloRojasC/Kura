@@ -40,8 +40,8 @@ Phone (LocalBackend): keeps `spaces` and memberships locally (SQLite, safe migra
 
 | ID | Specs | Route | Status | Commit |
 |----|-------|-------|--------|--------|
-| T1 | S1–S6 server side | delegated, parallel with T2 (disjoint: `worker/`) | pending | |
-| T2 | S1–S7 clients (desktop HttpBackend + phone LocalBackend + UI + share picker) | delegated, parallel with T1 (disjoint: `web/`, `mobile/`) | pending | |
+| T1 | S1–S6 server side | delegated, parallel with T2 (disjoint: `worker/`) | done; verifier PASS | ea9fd37 |
+| T2 | S1–S7 clients (desktop HttpBackend + phone LocalBackend + UI + share picker) | delegated, parallel with T1 (disjoint: `web/`, `mobile/`) | done; verifier PASS (UI not rendered yet) | dcd2706 |
 | T3 | docs + device check | inline | pending | |
 
 Route evidence: two independent units of several hundred lines each with disjoint surfaces, launched together against the contract above; the parent context is past the long-session backstop. Risk: item 1 (persisted format: new tables and item JSON field, migrations of existing libraries on PC and phone) → independent verifier after T1/T2, RDD per commit.
@@ -50,3 +50,4 @@ Route evidence: two independent units of several hundred lines each with disjoin
 
 - L1 (2026-12-25, user): "Arrancá la fase 5"
 - L2 (2026-12-25): baseline on `main` 6a3011b (phase 4 closed): worker 389 passed, web 169 passed. Design choices (assumptions, not user requirements): names not unique; the capture is saved before the picker; membership travels on the item (`space_ids`, item rev), spaces travel as their own sync stream.
+- L3 (2026-12-25): worker 438, web 195. Independent verifier: no blockers; PC and phone migrations keep all rows; real uvicorn + real phone LocalBackend end to end matched counts on both sides; replayed push byte-identical. Fixed a pre-existing 500 on non-text ids in `retries`/`deletes` (now 400). Recorded behavior (assumption): concurrent renames of one space resolve as last push wins, not PC wins — acceptable for one user; revisit if it bothers. Minor races noted (pull may briefly show PC state over an unsent local change; picker `not_found` on a removed duplicate) — corrected by the next sync.

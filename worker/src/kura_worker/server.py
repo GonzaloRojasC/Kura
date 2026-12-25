@@ -552,7 +552,7 @@ def create_app(
             isinstance(entries, list) and all(isinstance(e, dict) for e in entries)
             for entries in (captures, *spaces.values())
         ) or not all(
-            isinstance(ids, list) and all(isinstance(i, str) for i in ids)
+            isinstance(ids, list) and all(is_text(i) for i in ids)
             for ids in (retries, deletes)
         ):
             return error("invalid_body", 400)
