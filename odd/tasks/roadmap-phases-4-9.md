@@ -63,7 +63,7 @@ Each phase gets its own feature document (`odd/tasks/phase-<n>-<name>.md`) when 
 |----|-------|-------|-------|--------|--------|
 | R4 | 4 Connection | S1–S7 | [`phase-4-connection.md`](phase-4-connection.md) | done | 315386a..789f16e |
 | R5 | 5 Organization | S8–S13 | [`phase-5-organization.md`](phase-5-organization.md) | done | 399f0a8..a405210 |
-| R6 | 6 Designed UI | S27, S19 | odd/tasks/phase-6-designed-ui.md | done | ad06a21, 04da7cd, f4de62b |
+| R6 | 6 Designed UI | S27, S19 | [`phase-6-designed-ui.md`](phase-6-designed-ui.md) | done | ad06a21..2e997f1 + app icon |
 | R7 | 7 Capture and vault | S14–S18 | feature doc when started | pending | |
 | R8 | 8 Search and agent | S20–S23 | feature doc when started | pending | |
 | R9 | 9 New sources | S24–S26 | feature doc when started | pending | |

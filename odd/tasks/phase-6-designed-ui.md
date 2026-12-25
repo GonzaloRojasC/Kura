@@ -29,7 +29,7 @@ Branch: `main` (trunk-based, push after each verified commit). Delivery: work-un
 | T2 | S2, S4 | inline | done | 208 tests pass, lint and tsc clean |
 | T3 | S1, S3, S4, S6 | inline | done | browser check 1440x900: sidebar, overview, filters, bento, detail, create menu |
 | T4 | S1, S5, S6 | inline | done | browser check 375x812: tab bar, pills, sheet; device test in T5 |
-| T5 | S1–S6 | inline | pending | |
+| T5 | S1–S6 | inline | done | builds installed on desktop and phone after each round of device feedback (L4–L19); 409ff65..2e997f1 plus the app icon commit |
 
 - T1 — Pure UI helpers with tests: source kind and tile shape from the URL, relative time in Spanish, cover tone and initial from the domain, frequent tags, time window filter.
 - T2 — Foundation: GSAP deps, Silkscreen via `next/font`, theme tokens, `lang="es"`, the Spanish strings module and Spanish error messages.
@@ -60,3 +60,5 @@ Route evidence: no Writer trigger reason. The units share the same components (t
 - L17: thin rounded scrollbar (brightens on hover, orange while dragging); background blobs drawn with radial gradients instead of filter: blur; on the phone no backdrop blur behind cards and bars, tiles contained, view change animates at most 6 tiles with transforms only (no blur filter) and shorter timings. Checked in the browser; installed on phone and desktop.
 - L18 (2026-12-25, user): "mejora el contraste de el titulo de las miniaturas, tal vez un poco mas oscuro o difuminando el fondo de esa parte de la miniatura, solucionalo. ademas no hay un buen efecto cunado se pasaa de un filtro donde no estan las miniaturas de la vista anterior, porque simplemente se esfuman, para miniaturas neuvas si se ve bien"
 - L19: darker title gradient with a text shadow, plus a masked backdrop blur behind the title on desktop (phone keeps only the gradient for speed). Tiles a filter removes now leave from where they were: a fixed copy shrinks and fades, then is removed. Checked in the browser (3 copies created and cleaned up); installed on phone and desktop.
+- L20 (2026-12-25, user): "Me gusta como va quedando, dejemoslo asi por ahora y continuemso con las fucionalidades, ademas de cambiar el logo de la aplicacion de escritorio y movil"
+- L21: app icon is the white pixel storehouse on orange #FF5500 (rounded square on desktop, adaptive icon with orange background on Android, round variant) and the Android launch splash shows it on #0a0a0a. Phase 6 closed.
