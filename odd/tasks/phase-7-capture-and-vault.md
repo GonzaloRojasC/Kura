@@ -27,7 +27,7 @@ Branch: `main` (trunk-based, push after each verified commit). Delivery: work-un
 | ID | Specs | Route | Status | Evidence |
 |---|---|---|---|---|
 | T1 | S4 | inline | done | RED 18 py / 17 ts; GREEN worker 468, web capture 57; Risk: item 1 (startup rewrite of stored canonical URLs + merge, DB backup first) |
-| T2 | S2, S3 | inline | pending | |
+| T2 | S2, S3 | inline | done | RED import errors + web helper; GREEN worker 489, web 237; Risk: none (additive metadata keys) |
 | T3 | S1 | inline | pending | |
 | T4 | S5 | inline | pending | |
 | T5 | S1–S5 | inline | pending | |
@@ -46,3 +46,4 @@ Route evidence: each unit is one behavior; units touch shared files (server.py, 
 - L2: scope taken from the roadmap (`roadmap-phases-4-9.md`, S14–S18). Decisions taken as defaults, recorded here: availability lives in `metadata` (no schema change); weekly background recheck, few links per run; export writes to Downloads; import merges.
 - L3: T1 done. YouTube watch/shorts/live/embed/youtu.be → watch?v=ID (start time and playlist dropped), Instagram p/reel/reels/tv → /p/CODE/, TikTok video and X status drop the query (X → x.com/i/status/ID). Opening an older library re-applies the rules once (meta canonical_version=2), backs the database up next to itself, keeps the older item and moves spaces over. vm/vt.tiktok.com and tiktok.com/t/ links take the canonical URL they redirect to, or merge into the saved one. The phone needs no change: the PC answers duplicates with the existing id and syncs tombstones.
 - L4: RDD on T1 (granted, lenses risk + reliability): 5 findings, all fixed in one correction (76 lines): Instagram reels/audio pages and YouTube embed/videoseries + embed/live_stream no longer collapse; a short link only takes a redirect target that names one video. Targeted validation could not inspect the frozen trees twice (no verdict, attempt not consumed): blocked, reported to the user. Migration dry run on a copy of the real PC database: 5 items, no change, no backup. Commit fa3f2fe.
+- L5: T2 done. Permanent failures with HTTP 401/403/404/410/451 or a private/removed YouTube video set metadata.availability=unavailable (status stays failed, Retry works; a successful retry clears it). SourceChecker runs as the worker's idle task (at most every 10 min, 5 links per run, each link at most weekly): 404/410 on the page, YouTube oEmbed 404, TikTok oEmbed 400/404 mark it removed (+removed_at, new rev); a page that answers again clears it; busy sites, bot walls (403) and network errors change nothing and take no rev. Tiles show "No disponible" / "Eliminado" badges; the detail explains it.

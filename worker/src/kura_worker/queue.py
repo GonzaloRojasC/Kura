@@ -92,8 +92,15 @@ class JobQueue:
             self._set_item(conn, item_id, "done", None, processed=True)
 
     def fail(
-        self, job_id: int, worker_id: str, error: str, *, retryable: bool
+        self,
+        job_id: int,
+        worker_id: str,
+        error: str,
+        *,
+        retryable: bool,
+        unavailable: bool = False,
     ) -> Literal["queued", "failed"]:
+        """`unavailable`: the page is private or gone; the item says so (S2)."""
         store = self._store
         message = error or "Unknown error"
         with store.write() as conn:
@@ -113,6 +120,12 @@ class JobQueue:
                 " last_error = ?, updated_at = ? where id = ?",
                 (message, iso(now), job_id),
             )
+            if unavailable:
+                conn.execute(
+                    "update items set metadata = json_set(metadata, '$.availability',"
+                    " 'unavailable') where id = ?",
+                    (job["item_id"],),
+                )
             self._set_item(conn, job["item_id"], "failed", message)
             return "failed"
 
@@ -144,6 +157,9 @@ class JobQueue:
             if not self._resolve_short_link(conn, job["item_id"], item, e):
                 return False
             metadata = {**json.loads(item["metadata"]), **clean(e.metadata)}
+            # The page answered, so it is reachable again.
+            metadata.pop("availability", None)
+            metadata.pop("removed_at", None)
             language = e.language or (s.language if s is not None else None)
             columns: dict[str, object] = {
                 "title": clean(e.title) or None,

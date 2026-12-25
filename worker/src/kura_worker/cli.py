@@ -211,6 +211,7 @@ def _build_worker(settings: Settings, store: Store):
     from .extract.youtube import youtube_transcripts
     from .pipeline import Pipeline
     from .queue import JobQueue
+    from .recheck import SourceChecker
     from .synthesis import (
         AgentSdkSynthesizer,
         FallbackSynthesizer,
@@ -234,4 +235,6 @@ def _build_worker(settings: Settings, store: Store):
     handler = Pipeline(
         ContentExtractor(fetcher, youtube_transcripts()), FallbackSynthesizer(writers)
     )
-    return Worker(settings, JobQueue(store), handler), [fetcher.close]
+    checker = SourceChecker(store, fetcher)
+    worker = Worker(settings, JobQueue(store), handler, idle_task=checker.run_once)
+    return worker, [fetcher.close]

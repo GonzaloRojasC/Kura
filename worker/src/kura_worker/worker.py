@@ -3,11 +3,13 @@
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
+from datetime import timedelta
 
 from . import __version__
 from .config import Settings
-from .errors import PermanentJobError
+from .errors import PermanentJobError, is_unavailable
 from .extract import Extraction
 from .queue import ClaimedJob, JobQueue, LeaseLostError
 
@@ -27,10 +29,22 @@ class JobTimeoutError(Exception):
 
 
 class Worker:
-    def __init__(self, settings: Settings, queue: JobQueue, handler: Handler) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        queue: JobQueue,
+        handler: Handler,
+        *,
+        idle_task: Callable[[], None] | None = None,
+        idle_interval: timedelta = timedelta(minutes=10),
+    ) -> None:
+        """`idle_task` runs when the queue is empty, at most once per `idle_interval`."""
         self._settings = settings
         self._queue = queue
         self._handler = handler
+        self._idle_task = idle_task
+        self._idle_interval = idle_interval.total_seconds()
+        self._idle_ran_at: float | None = None
         self._stopping = threading.Event()
         self._current_job_id: int | None = None
         self._heartbeat_thread: threading.Thread | None = None
@@ -65,7 +79,11 @@ class Worker:
             extraction = self._call_handler(job)
         except PermanentJobError as error:
             self._queue.fail(
-                job.job_id, worker_id, _truncate(str(error)), retryable=False
+                job.job_id,
+                worker_id,
+                _truncate(str(error)),
+                retryable=False,
+                unavailable=is_unavailable(error),
             )
             log.warning("job %s failed for good: %s", job.job_id, error)
         except Exception as error:
@@ -126,10 +144,24 @@ class Worker:
                     log.warning("database error, retrying: %s", error)
                     worked = False
                 if not worked:
+                    self.run_idle_task()
                     self._stopping.wait(self._settings.poll_interval)
         finally:
             self.stop()
             log.info("kura-worker stopped")
+
+    def run_idle_task(self) -> None:
+        """Background chores (the source recheck); a failure is logged, never raised."""
+        if self._idle_task is None:
+            return
+        now = time.monotonic()
+        if self._idle_ran_at is not None and now - self._idle_ran_at < self._idle_interval:
+            return
+        self._idle_ran_at = now
+        try:
+            self._idle_task()
+        except Exception:
+            log.exception("background task failed")
 
     def start_heartbeat(self) -> None:
         if self._heartbeat_thread is None:

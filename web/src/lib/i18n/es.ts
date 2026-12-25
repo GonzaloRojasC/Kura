@@ -55,6 +55,8 @@ export const ES = {
     processing: "Procesando…",
     waiting: "En espera",
     failed: "No se pudo procesar",
+    unavailable: "No disponible",
+    removed: "Eliminado",
   },
   detail: {
     summary: "RESUMEN",
@@ -70,6 +72,8 @@ export const ES = {
     waitingNote: "Guardado en este celular. La transcripción, el resumen y las etiquetas llegan cuando se conecte con tu PC.",
     queuedNote: "La PC todavía no procesó este enlace.",
     failedNote: "Algo salió mal.",
+    unavailableNote: "No se pudo capturar: el enlace es privado o ya no existe. Kura lo guardó igual.",
+    removedNote: "El contenido original fue eliminado. Kura conserva lo que había guardado.",
     confirmDelete: (title: string) => `¿Eliminar "${title}"? No se puede deshacer.`,
   },
   menu: {

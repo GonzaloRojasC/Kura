@@ -3,6 +3,7 @@
 import { useRef, type CSSProperties } from "react";
 
 import type { Item } from "@/lib/data";
+import { availability } from "@/lib/data/availability";
 import { ES } from "@/lib/i18n/es";
 import { coverTone, hostOf, siteInitial } from "@/lib/ui/cover";
 import { tileShape } from "@/lib/ui/tile";
@@ -35,7 +36,13 @@ export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
 
   if (item.status === "processing") return <LoadingTile shape={shape} item={item} onOpen={() => onOpen(item)} />;
 
-  const badge = waiting ? (
+  const gone = availability(item);
+  const badge = gone ? (
+    <span className="k-badge gone">
+      <i />
+      {gone === "removed" ? ES.tile.removed : ES.tile.unavailable}
+    </span>
+  ) : waiting ? (
     <span className="k-badge">
       <i />
       {ES.tile.waiting}

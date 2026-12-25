@@ -15,7 +15,7 @@ from youtube_transcript_api import (
     YouTubeTranscriptApi,
 )
 
-from ..errors import PermanentJobError
+from ..errors import PermanentJobError, SourceUnavailableError
 from . import Extraction
 from .fetch import Fetcher, HttpStatusError
 from .web import MAX_CONTENT_CHARS, extract_web_page
@@ -85,7 +85,7 @@ def extract_youtube(
 
 def _details(url: str, fetcher: Fetcher) -> tuple[str | None, ...]:
     """Returns (title, channel, thumbnail, channel_url)."""
-    unavailable = PermanentJobError(
+    unavailable = SourceUnavailableError(
         "This YouTube video is private or no longer available."
     )
     try:

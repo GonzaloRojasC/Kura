@@ -3,6 +3,7 @@
 import { useRef, type PointerEvent } from "react";
 
 import type { Item, Space } from "@/lib/data";
+import { availability } from "@/lib/data/availability";
 import { ES } from "@/lib/i18n/es";
 import { hostOf } from "@/lib/ui/cover";
 import { relativeTime } from "@/lib/ui/time";
@@ -24,6 +25,7 @@ interface DetailProps {
 
 /** Everything about one link: side panel on desktop, bottom sheet on the phone. */
 export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, onRetry, onDelete }: DetailProps) {
+  const gone = availability(item);
   const ref = useRef<HTMLDivElement>(null);
   const { contextSafe } = useGSAP({ scope: ref });
   useGSAP(
@@ -93,7 +95,9 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
             </div>
           </div>
 
-          {waiting ? (
+          {gone ? (
+            <p className="k-note gone">{gone === "removed" ? ES.detail.removedNote : ES.detail.unavailableNote}</p>
+          ) : waiting ? (
             <p className="k-note">{ES.detail.waitingNote}</p>
           ) : item.status === "failed" ? (
             <p className="k-note error">{item.last_error ?? ES.detail.failedNote}</p>

@@ -167,6 +167,8 @@
 .k-badge i { width: 6px; height: 6px; border-radius: 2px; background: var(--accent); }
 .k-badge.failed { color: #ff9a8a; }
 .k-badge.failed i { background: #e0442a; }
+.k-badge.gone { color: #bdbdbd; }
+.k-badge.gone i { background: #8a8a8a; border-radius: 50%; }
 
 /* Title always on a dark gradient at the bottom of the thumbnail, so it reads on any image. */
 .k-info {
@@ -248,6 +250,7 @@
 .k-chip:disabled { opacity: 0.6; }
 .k-note { padding: 12px 14px; border-radius: 14px; background: rgba(255, 85, 0, 0.1); color: #ffb37a; font-size: 13.5px; line-height: 1.45; display: flex; gap: 10px; }
 .k-note.error { background: rgba(224, 68, 42, 0.12); color: #ff9a8a; }
+.k-note.gone { background: rgba(255, 255, 255, 0.06); color: #c8c8c8; }
 .k-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .k-grab { display: none; }
 @media (max-width: 767px), (hover: none) and (max-height: 600px) {
