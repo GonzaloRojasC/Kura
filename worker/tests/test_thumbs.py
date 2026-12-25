@@ -38,7 +38,9 @@ class ImageFetcher:
 
 class NoSynthesis:
     def synthesize(self, url, extraction):
-        return Synthesis(summary="A summary.", key_points=[], tags=[], content_type="other")
+        return Synthesis(
+            summary="A summary.", key_points=[], tags=[], content_type="other"
+        )
 
 
 def claimed(item_id="item-1", preview=None) -> ClaimedJob:
@@ -168,3 +170,15 @@ def test_thumbnail_ids_cannot_escape_the_folder(store, tmp_path):
     )
 
     assert client.get("/api/thumbs/..%2Fkura.db").status_code == 404
+
+
+def test_only_common_web_image_formats_are_decoded(tmp_path):
+    thumbs = ThumbnailStore(tmp_path / "thumbs")
+
+    try:
+        thumbs.save("item-1", image_bytes(fmt="TIFF"))
+    except OSError:
+        pass
+    else:
+        raise AssertionError("a TIFF file should be refused")
+    assert not thumbs.path("item-1").exists()

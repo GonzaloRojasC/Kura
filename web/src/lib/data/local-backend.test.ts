@@ -955,14 +955,16 @@ describe("thumbnails kept on the PC", () => {
   const webp = new Uint8Array([82, 73, 70, 70, 1, 2, 3, 4]);
 
   /** FakePc plus `/api/thumbs/{id}`; `failThumbs` makes the image download fail. */
-  function withThumbs(options: { failThumbs?: boolean } = {}) {
+  function withThumbs(options: { failThumbs?: boolean; offlineThumbs?: boolean; missing?: string[] } = {}) {
     const thumbCalls: { path: string; auth: string | null }[] = [];
     const target: { pc?: FakePc } = {};
     const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
       const parsed = new URL(url);
       if (parsed.pathname.startsWith("/api/thumbs/")) {
         thumbCalls.push({ path: parsed.pathname, auth: new Headers(init?.headers).get("authorization") });
-        if (options.failThumbs) return new Response(null, { status: 404 });
+        if (options.offlineThumbs) throw new TypeError("Network request failed");
+        if (options.failThumbs || options.missing?.some((id) => parsed.pathname.endsWith(`/${id}`)))
+          return new Response(null, { status: 404 });
         return new Response(webp, { status: 200, headers: { "content-type": "image/webp" } });
       }
       return target.pc!.fetch(url, init);
@@ -1023,5 +1025,28 @@ describe("thumbnails kept on the PC", () => {
     await backend.sync();
 
     expect(await store.listThumbs()).toEqual([]);
+  });
+
+  it("stops downloading at the first network error so sync returns quickly", async () => {
+    const { pc, backend, ready, thumbCalls } = withThumbs({ offlineThumbs: true });
+    await ready;
+    pc.seed(withThumb("pc-1", "v1"));
+    pc.seed(withThumb("pc-2", "v1"));
+
+    await backend.sync();
+
+    expect(thumbCalls).toHaveLength(1);
+  });
+
+  it("does not ask again for a copy the PC lacked, so the others get their turn", async () => {
+    const { pc, backend, ready, thumbCalls } = withThumbs({ missing: ["pc-1"] });
+    await ready;
+    pc.seed(withThumb("pc-1", "v1"));
+    await backend.sync();
+    pc.seed(withThumb("pc-2", "v1"));
+
+    await backend.sync();
+
+    expect(thumbCalls.map((call) => call.path)).toEqual(["/api/thumbs/pc-1", "/api/thumbs/pc-2"]);
   });
 });

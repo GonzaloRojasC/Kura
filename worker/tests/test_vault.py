@@ -170,3 +170,18 @@ def test_a_paired_phone_cannot_export_or_import(store, tmp_path):
     assert (
         remote.post("/api/vault/import", content=b"x", headers=auth).status_code == 403
     )
+
+
+def test_a_damaged_thumbnail_entry_does_not_stop_the_import(store, tmp_path):
+    thumbs = ThumbnailStore(tmp_path / "thumbs")
+    item_id, _ = filled(store, thumbs)
+    data = bytearray(export_vault(store, thumbs, tmp_path).read_bytes())
+    # Corrupt the stored thumbnail bytes inside the zip (its CRC no longer matches).
+    start = data.find(b"RIFF")
+    data[start + 20 : start + 30] = b"\x00" * 10
+    fresh = Store(tmp_path / "fresh.db")
+
+    result = import_vault(fresh, ThumbnailStore(tmp_path / "fresh-thumbs"), bytes(data))
+
+    assert result["items_added"] == 1
+    assert fresh.get_item(item_id)["space_ids"]

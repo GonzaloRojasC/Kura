@@ -2,7 +2,7 @@
 
 import { useRef, type CSSProperties } from "react";
 
-import { getBackend, type Item } from "@/lib/data";
+import type { Item } from "@/lib/data";
 import { availability } from "@/lib/data/availability";
 import { ES } from "@/lib/i18n/es";
 import { coverTone, hostOf, siteInitial } from "@/lib/ui/cover";
@@ -11,6 +11,7 @@ import { relativeTime } from "@/lib/ui/time";
 
 import { SourceIcon } from "./icons";
 import { usePress } from "./press";
+import { useThumb } from "./thumb";
 import { gsap, prefersReducedMotion, useGSAP } from "./motion";
 
 const SOCIAL = new Set(["youtube", "tiktok", "instagram", "facebook", "x", "linkedin", "pinterest"]);
@@ -29,6 +30,7 @@ interface TileProps {
 export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
   const shape = tileShape(item);
   const title = item.title || hostOf(item.url) || item.url;
+  const { src: thumb, onError: thumbFailed } = useThumb(item);
   const press = usePress(
     () => onOpen(item),
     (x, y) => onMenu(item, x, y),
@@ -75,7 +77,6 @@ export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
     </>
   );
 
-  const thumb = getBackend().thumbSrc(item);
   if (!thumb || shape === "article") {
     const tone = coverTone(hostOf(item.url));
     const style = { "--c1": tone.base, "--c2": tone.accent } as CSSProperties;
@@ -105,7 +106,7 @@ export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
   return (
     <button type="button" className={`k-tile ${shape}`} data-flip-id={item.id} {...press} aria-label={title}>
       {/* eslint-disable-next-line @next/next/no-img-element -- remote thumbnails in a static export. */}
-      <img className="k-thumb" src={thumb} alt="" loading="lazy" referrerPolicy="no-referrer" />
+      <img className="k-thumb" src={thumb} onError={thumbFailed} alt="" loading="lazy" referrerPolicy="no-referrer" />
       <span className="k-src">
         <SourceIcon source={item.source} />
       </span>

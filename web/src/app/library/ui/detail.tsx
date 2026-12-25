@@ -2,13 +2,14 @@
 
 import { useRef, type PointerEvent } from "react";
 
-import { getBackend, type Item, type Space } from "@/lib/data";
+import type { Item, Space } from "@/lib/data";
 import { availability } from "@/lib/data/availability";
 import { ES } from "@/lib/i18n/es";
 import { hostOf } from "@/lib/ui/cover";
 import { relativeTime } from "@/lib/ui/time";
 
 import { Icon } from "./icons";
+import { useThumb } from "./thumb";
 import { gsap, isPhoneLayout, prefersReducedMotion, useGSAP } from "./motion";
 
 interface DetailProps {
@@ -26,7 +27,7 @@ interface DetailProps {
 /** Everything about one link: side panel on desktop, bottom sheet on the phone. */
 export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, onRetry, onDelete }: DetailProps) {
   const gone = availability(item);
-  const thumb = getBackend().thumbSrc(item);
+  const { src: thumb, onError: thumbFailed } = useThumb(item);
   const ref = useRef<HTMLDivElement>(null);
   const { contextSafe } = useGSAP({ scope: ref });
   useGSAP(
@@ -85,7 +86,7 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
           {thumb && (
             <div className="k-media">
               {/* eslint-disable-next-line @next/next/no-img-element -- remote thumbnails in a static export. */}
-              <img src={thumb} alt="" referrerPolicy="no-referrer" />
+              <img src={thumb} onError={thumbFailed} alt="" referrerPolicy="no-referrer" />
             </div>
           )}
           <div>

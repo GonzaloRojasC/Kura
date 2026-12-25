@@ -35,6 +35,8 @@ const CAPTURED_FROM = "android";
 const REQUEST_TIMEOUT_MS = 60_000;
 /** Thumbnails downloaded per sync; the rest come with the next ones. */
 const THUMBS_PER_SYNC = 40;
+/** A thumbnail is small: a PC that takes longer is not answering. */
+const THUMB_TIMEOUT_MS = 15_000;
 const PROBE_TIMEOUT_MS = 3_000;
 const PAIR_TIMEOUT_MS = 5_000;
 const DISCOVER_LIMIT_MS = 6_000;
@@ -128,6 +130,8 @@ export class LocalBackend implements KuraBackend {
   /** Thumbnail copies in memory, so `thumbSrc` can answer at once. */
   private thumbs = new Map<string, StoredThumb>();
   private thumbsLoaded: Promise<void> | null = null;
+  /** Copies the PC answered it lacks, by "id@version": skipped until the app restarts. */
+  private readonly thumbsMissing = new Set<string>();
 
   constructor(options: LocalBackendOptions) {
     this.store = options.store;
@@ -285,10 +289,15 @@ export class LocalBackend implements KuraBackend {
     await this.loadThumbs();
     const missing = (await this.store.listItems()).filter((entry) => {
       const version = entry.metadata?.thumb;
-      return typeof version === "string" && version && this.thumbs.get(entry.id)?.version !== version;
+      return (
+        typeof version === "string" &&
+        version &&
+        this.thumbs.get(entry.id)?.version !== version &&
+        !this.thumbsMissing.has(`${entry.id}@${version}`)
+      );
     });
     const settings = await this.requireSettings();
-    const fetchImpl = this.limited(REQUEST_TIMEOUT_MS);
+    const fetchImpl = this.limited(THUMB_TIMEOUT_MS);
     const fetched: Record<string, StoredThumb> = {};
     for (const entry of missing.slice(0, THUMBS_PER_SYNC)) {
       try {
@@ -296,11 +305,15 @@ export class LocalBackend implements KuraBackend {
           headers: { authorization: `Bearer ${settings.token}` },
         });
         const type = response.headers.get("content-type") ?? "";
-        if (!response.ok || !type.startsWith("image/")) continue;
+        if (!response.ok || !type.startsWith("image/")) {
+          this.thumbsMissing.add(`${entry.id}@${entry.metadata.thumb as string}`);
+          continue;
+        }
         const data = `data:${type.split(";")[0]};base64,${toBase64(new Uint8Array(await response.arrayBuffer()))}`;
         fetched[entry.id] = { version: entry.metadata.thumb as string, data };
       } catch {
-        // No network or a slow PC: the link's own thumbnail shows until next time.
+        // No network or a slow PC: stop here; the link's own thumbnail shows until next time.
+        break;
       }
     }
     if (Object.keys(fetched).length === 0) return;

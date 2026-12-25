@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 
 MAX_SIZE = (640, 1280)
 QUALITY = 78
+# Images come from third-party sites: only decoders for common web formats run.
+FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "AVIF")
 # Item ids are UUIDs or client-chosen ids of the same shape; nothing else names a file.
 _SAFE_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
@@ -41,7 +43,7 @@ class ThumbnailStore:
 
         Raises OSError (Pillow's UnidentifiedImageError included) when it is not an image.
         """
-        with Image.open(io.BytesIO(data)) as image:
+        with Image.open(io.BytesIO(data), formats=_available(FORMATS)) as image:
             image.load()
             image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
             image.thumbnail(MAX_SIZE)
@@ -58,7 +60,7 @@ class ThumbnailStore:
     def restore(self, item_id: str, data: bytes, target: Path | None = None) -> bool:
         """Writes a copy from a vault unchanged (so its version still matches), if it is an image."""
         try:
-            with Image.open(io.BytesIO(data)) as image:
+            with Image.open(io.BytesIO(data), formats=("WEBP",)) as image:
                 image.verify()
         except Exception:  # noqa: BLE001 - not an image: skip it
             return False
@@ -85,6 +87,12 @@ class ThumbnailStore:
                 file.unlink(missing_ok=True)
                 removed += 1
         return removed
+
+
+def _available(formats: tuple[str, ...]) -> tuple[str, ...]:
+    """The formats this Pillow build can open (AVIF needs a recent one)."""
+    Image.init()
+    return tuple(name for name in formats if name in Image.OPEN)
 
 
 def _version(data: bytes) -> str:

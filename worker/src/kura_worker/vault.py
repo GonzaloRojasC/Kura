@@ -9,6 +9,7 @@ Importing merges: what is missing is added, what is already here is kept.
 import io
 import json
 import zipfile
+import zlib
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -73,7 +74,14 @@ def import_vault(
         if info.file_size > MAX_JSON_BYTES:
             raise VaultError("The vault is too large.")
         vault = json.loads(archive.read(info))
-    except (zipfile.BadZipFile, KeyError, ValueError, RecursionError) as error:
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        OSError,
+        KeyError,
+        ValueError,
+        RecursionError,
+    ) as error:
         if isinstance(error, VaultError):
             raise
         raise VaultError("This file is not a Kura vault.") from error
@@ -130,4 +138,8 @@ def _restore_thumb(
         return
     if info.file_size > MAX_THUMB_BYTES:
         return
-    thumbs.restore(item_id, archive.read(info), target)
+    try:
+        data = archive.read(info)
+    except (zipfile.BadZipFile, zlib.error, OSError):
+        return  # a damaged copy: the link's own thumbnail shows instead
+    thumbs.restore(item_id, data, target)
