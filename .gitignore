@@ -30,3 +30,8 @@ Thumbs.db
 
 # Local state left by the old Supabase CLI (may hold secrets)
 supabase/
+
+# Design references belong to others; only the layout is committed
+design/references/**
+!design/references/**/
+!design/references/**/.gitkeep
