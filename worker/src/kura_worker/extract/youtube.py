@@ -142,12 +142,19 @@ def _language_rank(code: str) -> int:
     )
 
 
+_SOUND_CUE = re.compile(r"^\[[^\]]{1,30}\]$")
+
+
 def _paragraphs(snippets) -> str:
+    """Caption lines grouped into timed paragraphs. Automatic captions repeat a
+    line as it scrolls and add cues such as [Música]; both are left out."""
     paragraphs: list[tuple[float, list[str]]] = []
+    previous = None
     for item in snippets:
         text = " ".join(item.text.split())
-        if not text:
+        if not text or text == previous or _SOUND_CUE.match(text):
             continue
+        previous = text
         if not paragraphs or item.start - paragraphs[-1][0] >= PARAGRAPH_SECONDS:
             paragraphs.append((item.start, []))
         paragraphs[-1][1].append(text)

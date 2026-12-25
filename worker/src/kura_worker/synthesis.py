@@ -369,8 +369,13 @@ _SOUND_CUE = re.compile(r"^\[[^\]\n]{1,30}\]$")
 def clean_for_prompt(text: str) -> str:
     """Drops what costs tokens and says nothing: caption timestamps, sound cues
     such as [Música] and a paragraph that repeats the one before it."""
+    paragraphs = text.split("\n\n")
+    timed = sum(1 for p in paragraphs if _TIMESTAMP.match(p.strip()))
+    # Only a transcript is cleaned; an article keeps its brackets and indentation.
+    if timed * 2 < len([p for p in paragraphs if p.strip()]):
+        return text
     kept: list[str] = []
-    for paragraph in text.split("\n\n"):
+    for paragraph in paragraphs:
         line = _TIMESTAMP.sub("", paragraph.strip())
         if not line or _SOUND_CUE.match(line) or (kept and kept[-1] == line):
             continue

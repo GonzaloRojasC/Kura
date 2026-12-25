@@ -217,3 +217,35 @@ def test_listing_without_a_query_ignores_the_index(store, library):
 
     assert len(client.get("/api/items").json()["items"]) == 3
     assert embedder.calls == []
+
+
+def test_a_zero_or_negative_limit_is_clamped_like_word_search(store, library):
+    index = VectorIndex(store, FakeEmbedder())
+    index.refresh()
+
+    assert len(index.search("arroz", limit=0)) == len(store.list_items("arroz", 0))
+    assert len(index.search("arroz", limit=-3)) == len(store.list_items("arroz", -3))
+
+
+def test_a_link_deleted_before_the_next_refresh_does_not_take_a_slot(store, library):
+    extra = processed(
+        store, "https://a.dev/5", "Recetas de cocina rápidas", tags=["cocina"]
+    )
+    index = VectorIndex(store, FakeEmbedder())
+    index.refresh()
+    top = index.search("cooking", limit=1)[0]["id"]
+
+    store.delete_item(top)
+
+    assert [i["id"] for i in index.search("cooking", limit=1)] == [
+        ({library["rice"], extra} - {top}).pop()
+    ]
+
+
+def test_warming_loads_the_model_and_survives_a_failure(store, caplog):
+    embedder = FakeEmbedder(loaded=False)
+    VectorIndex(store, embedder).warm()
+    assert embedder.loaded
+
+    VectorIndex(store, FakeEmbedder(loaded=False, fail=True)).warm()
+    assert "could not load" in caplog.text

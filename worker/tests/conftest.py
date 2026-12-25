@@ -29,3 +29,21 @@ def store(tmp_path, clock) -> Iterator[Store]:
     store = Store(tmp_path / "kura.db", clock=clock)
     yield store
     store.close()
+
+
+class _NoRefresher:
+    """Stands in for the vector refresher, which would download the real model."""
+
+    def __init__(self, index, every=30.0, after=None):
+        pass
+
+    def start(self):
+        pass
+
+    def close(self):
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _no_model_download(monkeypatch):
+    monkeypatch.setattr("kura_worker.embeddings.VectorRefresher", _NoRefresher)

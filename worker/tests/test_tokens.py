@@ -198,3 +198,30 @@ def test_other_devices_cannot_read_the_token_totals(store, tmp_path):
     assert client_for(store, tmp_path, host="192.168.1.35").get(
         "/api/usage"
     ).status_code in (401, 403)
+
+
+def test_repeated_caption_lines_are_dropped_from_a_real_transcript():
+    from types import SimpleNamespace
+
+    from kura_worker.extract.youtube import _paragraphs
+
+    lines = [
+        SimpleNamespace(start=s, text=t)
+        for s, t in (
+            (0, "hola a todos"),
+            (2, "hola a todos"),
+            (3, "[Música]"),
+            (4, "hola a todos"),
+            (5, "chau"),
+        )
+    ]
+
+    assert clean_for_prompt(_paragraphs(lines)) == "hola a todos chau"
+
+
+def test_article_text_with_brackets_indentation_and_repeats_is_left_alone():
+    article = (
+        "[Update]\n\n[09:00] Apertura\n\ndef f():\n\n    return 1\n\n- uno\n\n- uno"
+    )
+
+    assert clean_for_prompt(article) == article

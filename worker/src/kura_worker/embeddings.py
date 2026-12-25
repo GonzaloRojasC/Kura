@@ -21,7 +21,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from .store import INBOX, Store, _in_space
+from .store import INBOX, MAX_LIMIT, Store, _in_space
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +56,8 @@ class FastEmbedder:
                 return
             os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
             os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+            # Keep every download cache in the Kura data folder.
+            os.environ.setdefault("HF_HOME", str(self._cache_dir / "hf"))
             from fastembed import TextEmbedding
 
             self._cache_dir.mkdir(parents=True, exist_ok=True)
@@ -87,6 +89,14 @@ class VectorIndex:
         self._loading: threading.Thread | None = None
         self._ids: list[str] = []
         self._matrix: np.ndarray | None = None
+
+    def warm(self) -> None:
+        """Loads the model now, so the first search after a restart finds by meaning."""
+        if not self._embedder.loaded:
+            try:
+                self._embedder.load()
+            except Exception as error:  # noqa: BLE001 - retried next round
+                log.warning("Meaning search could not load its model: %s", error)
 
     def count(self) -> int:
         with self._store.read() as conn:
@@ -166,6 +176,7 @@ class VectorIndex:
         self, q: str, limit: int = 100, space: str | None = None
     ) -> list[dict[str, Any]]:
         """Word matches and meaning matches merged by reciprocal rank fusion."""
+        limit = min(max(limit, 1), MAX_LIMIT)
         words = self._store.list_items(q, max(limit, CANDIDATES), space)
         meaning = self.nearest(q, CANDIDATES, space)
         scores: dict[str, float] = {}
@@ -175,12 +186,14 @@ class VectorIndex:
             items[item["id"]] = item
         for rank, (item_id, _) in enumerate(meaning):
             scores[item_id] = scores.get(item_id, 0.0) + 1 / (RRF_K + rank)
-        ranked = sorted(scores, key=lambda i: -scores[i])[:limit]
         found = []
-        for item_id in ranked:
+        for item_id in sorted(scores, key=lambda i: -scores[i]):
+            # A link deleted since the last refresh still has a vector: skip it.
             item = items.get(item_id) or self._store.get_item(item_id)
             if item is not None:
                 found.append(item)
+                if len(found) == limit:
+                    break
         return found
 
     def _vectors(self) -> tuple[list[str], np.ndarray | None]:
@@ -252,6 +265,7 @@ class VectorRefresher:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
+                self._index.warm()
                 while self._index.refresh() and not self._stop.is_set():
                     pass
                 for chore in self._after:

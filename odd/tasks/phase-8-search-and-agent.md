@@ -24,8 +24,8 @@ Branch: `main` (trunk-based, push after each verified commit). Delivery: work-un
 | ID | Specs | Route | Status | Commit |
 |---|---|---|---|---|
 | T1 | S4 | inline | done (9 tests RED→GREEN, suite 520) | b862999 |
-| T2 | S1 | inline | done (12 tests RED→GREEN, suite 532) | (this commit) |
-| T3 | S2 | inline | pending | |
+| T2 | S1 | inline | done (12 tests RED→GREEN, suite 532; verifier fixes) | 6b7ce0f + fix |
+| T3 | S2 | inline | done (16 tests RED→GREEN, suite 548) | 37afb29 |
 | T4 | S3 | inline | pending | |
 | T5 | S1–S4 | inline | pending (builds, device check, docs) | |
 
@@ -39,3 +39,5 @@ Route evidence: one sequential feature, each task builds on the previous one (T3
 - L4: T1 landed (b862999): prompt text drops caption timestamps, sound cues and repeated paragraphs; each summary logs provider and tokens in `token_log`; `GET /api/usage` (desktop only) gives totals. RDD assess: medium, under_budget.
 - L5: T2 decision: vectors in a plain `item_vectors` table scanned with NumPy instead of sqlite-vec. sqlite-vec's vec0 is also a full scan in v0.1.x, so it buys nothing at a personal library's size and would need a loadable SQLite extension on every connection; fastembed is the only new dependency.
 - L6: T2 on a copy of the real library (6 links): relevant results scored 0.31–0.55 ("estadística" → Estadística Avanzada 0.55, "cómo programar en la terminal" → Gentle Shell 0.54, "machine learning" → Deep Learning 0.43, IA paper 0.35, Data Science 0.31); unrelated queries topped at 0.25–0.27. Threshold set to 0.30. The model loads in a background thread; until then search uses words only.
+- L7: T3 landed (37afb29). On the real library the one-time pass merged nothing and first suggested nonsense pairs of unknown one-word names (engram → anova 0.86, skool → engram 0.82); one-word pairs now need 0.90, which leaves only tutorial-para-principiantes → tutorial (0.89). Risk: item 1 (the one-time pass renames stored tags; aliases record each merge).
+- L8: Independent verifier on T1+T2 (baseline d7f8394, candidate 6b7ce0f): S1 pass with advisories, S4 partial. Blocker: repeated caption lines inside one timed paragraph survived (youtube `_paragraphs` joined them before cleaning). One correction batch: `_paragraphs` drops a line equal to the previous one and sound cues; `clean_for_prompt` now touches only transcripts (at least half the paragraphs timed), so articles keep brackets and indentation; `search` clamps `limit` and skips links deleted since the last refresh before filling the limit; numpy declared; Hugging Face caches kept under the data folder; the refresher preloads the model. The verifier's probes became regression tests. Server start-up tests had begun downloading the real model; a conftest fixture now stubs the refresher. Suite 553, ruff clean.
