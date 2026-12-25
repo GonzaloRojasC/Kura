@@ -71,12 +71,38 @@ loopback name (DNS rebinding). The contract is in
 - `GET /api/health`, `GET|POST /api/items`, `GET|DELETE /api/items/{id}`,
   `POST /api/items/{id}/retry`.
 - `GET /api/sync?since=<rev>` returns every item and deletion after `rev`
-  (`&content=1` adds the full text); `POST /api/sync` applies queued captures,
-  retries and deletes idempotently.
+  (`&content=1` adds the full text), plus `spaces` changed and `deleted_spaces`
+  (ids) deleted after it; `POST /api/sync` applies the queued changes idempotently.
 - A capture may carry `title`, `author` and `thumbnail_url` read on the phone;
   they show until processing finds its own.
 
-Every item change takes the next global `rev`; deletions leave a tombstone. The
+### Spaces and the Inbox
+
+The contract is in `odd/tasks/phase-5-organization.md`. A space is a group made by
+hand (name of 1 to 60 characters, not necessarily unique). An item can be in any
+number of them; with none it is in the Inbox. Every item carries `space_ids`, in
+the order they were added.
+
+- `GET /api/spaces` answers `{spaces, inbox_count, all_count}`; each space has its
+  `item_count`.
+- `POST /api/spaces` `{name, id?}` (201, or 200 if the id exists; 409
+  `space_deleted`), `PATCH /api/spaces/{id}` `{name}`, `DELETE /api/spaces/{id}`.
+  Deleting a space never deletes items, and its id is never used again.
+- `PUT /api/items/{id}/spaces` `{space_ids}` replaces the set; `POST /api/items`
+  takes optional `space_ids`, added even if the link was already saved. Unknown or
+  deleted ids are dropped.
+- `GET /api/items?space=<id>|inbox` filters the list, also with `q` and `limit`.
+- `POST /api/sync` takes optional `space_creates`, `space_renames` (`[{id, name}]`),
+  `captures` (with `space_ids`), `memberships`
+  (`[{item_id, space_id, op: "add"|"remove"}]`), `retries`, `deletes` and
+  `space_deletes` (`[{id}]`), applied in that order. Each space entry gets
+  `{..., ok, error?}`: `invalid_id`, `invalid_name`, `invalid_op`,
+  `space_deleted` or `not_found`. A membership may name a capture of the same push
+  by the id the phone gave it, even if the link was saved under another; later,
+  use the `item_id` of the capture's result.
+
+Every item or space change, memberships included, takes the next global `rev`;
+deletions leave a tombstone. The
 PC is the only authority, so clients never merge. Search is SQLite FTS5 over
 title, summary, tags and full text, ignoring accents.
 

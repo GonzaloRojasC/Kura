@@ -35,7 +35,15 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from . import __version__
 from .config import DEFAULT_PORT
 from .discovery import lan_addresses as find_lan_addresses
-from .store import PREVIEW_COLUMNS, ItemNotFoundError, NotFailedError, Store
+from .store import (
+    INBOX,
+    PREVIEW_COLUMNS,
+    ItemNotFoundError,
+    NotFailedError,
+    SpaceDeletedError,
+    SpaceNotFoundError,
+    Store,
+)
 from .urls import InvalidUrlError
 
 ALLOWED_ORIGINS = [
@@ -53,6 +61,8 @@ LEGACY_DEVICE_NAME = "Legacy device"
 MAX_FAILED_PAIRINGS = 5
 PAIRING_BLOCK = timedelta(minutes=5)
 MAX_DEVICE_NAME = 100
+MAX_SPACE_NAME = 60
+SPACE_PUSH_KEYS = ("space_creates", "space_renames", "memberships", "space_deletes")
 # Pairing and hello bodies are tiny and open to the LAN, so cap what they read.
 MAX_PAIR_BODY = 4096
 OPEN_POSTS = frozenset({"/api/pair", "/api/pair/hello", "/api/hello"})
@@ -393,6 +403,7 @@ def create_app(
                     body.get("captured_from") or "web",
                     item_id=_uuid(body.get("id")),
                     preview=_preview(body),
+                    space_ids=_uuids(body.get("space_ids", [])),
                 )
             )
         except InvalidUrlError:
@@ -407,8 +418,13 @@ def create_app(
             limit = int(request.query_params.get("limit", "100"))
         except ValueError:
             return error("invalid_limit", 400)
+        space = request.query_params.get("space")
+        if space is not None and space != INBOX:
+            space = _valid_uuid(space)
+            if space is None:
+                return error("invalid_space", 400)
         items = await run_in_threadpool(
-            store.list_items, request.query_params.get("q"), limit
+            store.list_items, request.query_params.get("q"), limit, space
         )
         return JSONResponse({"items": items})
 
@@ -434,6 +450,73 @@ def create_app(
             return error("not_found", 404)
         return Response(status_code=204)
 
+    def space_response(space: dict[str, Any], status: int = 200) -> JSONResponse:
+        counted = next(
+            s for s in store.list_spaces()["spaces"] if s["id"] == space["id"]
+        )
+        return JSONResponse({"space": counted}, status_code=status)
+
+    async def list_spaces(request: Request) -> Response:
+        return JSONResponse(await run_in_threadpool(store.list_spaces))
+
+    async def create_space(request: Request) -> Response:
+        body = await body_of(request) or {}
+        name = _space_name(body.get("name"))
+        if name is None:
+            return error("invalid_name", 400)
+        space_id = body.get("id")
+        if space_id is not None:
+            space_id = _valid_uuid(space_id)
+            if space_id is None:
+                return error("invalid_id", 400)
+
+        def create() -> Response:
+            with store.read():  # so it cannot be deleted before it is answered
+                space, created = store.create_space(name, space_id)
+                return space_response(space, 201 if created else 200)
+
+        try:
+            return await run_in_threadpool(create)
+        except SpaceDeletedError:
+            return error("space_deleted", 409)
+
+    async def rename_space(request: Request) -> Response:
+        name = _space_name((await body_of(request) or {}).get("name"))
+        if name is None:
+            return error("invalid_name", 400)
+        space_id = _valid_uuid(request.path_params["id"])
+        if space_id is None:
+            return error("not_found", 404)
+
+        def rename() -> Response:
+            with store.read():
+                return space_response(store.rename_space(space_id, name))
+
+        try:
+            return await run_in_threadpool(rename)
+        except (SpaceNotFoundError, SpaceDeletedError):
+            return error("not_found", 404)
+
+    async def delete_space(request: Request) -> Response:
+        space_id = _valid_uuid(request.path_params["id"])
+        if space_id is None or not await run_in_threadpool(
+            store.delete_space, space_id
+        ):
+            return error("not_found", 404)
+        return Response(status_code=204)
+
+    async def put_item_spaces(request: Request) -> Response:
+        space_ids = _uuids((await body_of(request) or {}).get("space_ids"))
+        if space_ids is None:
+            return error("invalid_space_ids", 400)
+        try:
+            item = await run_in_threadpool(
+                store.set_item_spaces, request.path_params["id"], space_ids
+            )
+        except ItemNotFoundError:
+            return error("not_found", 404)
+        return JSONResponse({"item": item})
+
     async def pull(request: Request) -> Response:
         try:
             since = int(request.query_params.get("since", "0"))
@@ -442,10 +525,20 @@ def create_app(
         if since < 0:
             return error("invalid_since", 400)
         content = request.query_params.get("content") == "1"
-        rev, items, deleted = await run_in_threadpool(
-            lambda: store.changes_since(since, content=content)
-        )
-        return JSONResponse({"rev": rev, "items": items, "deleted": deleted})
+
+        def changes() -> dict[str, Any]:
+            with store.read():  # one snapshot for items and spaces
+                rev, items, deleted = store.changes_since(since, content=content)
+                spaces, deleted_spaces = store.space_changes_since(since)
+            return {
+                "rev": rev,
+                "items": items,
+                "deleted": deleted,
+                "spaces": spaces,
+                "deleted_spaces": deleted_spaces,
+            }
+
+        return JSONResponse(await run_in_threadpool(changes))
 
     async def push(request: Request) -> Response:
         body = await body_of(request)
@@ -454,17 +547,17 @@ def create_app(
         captures = body.get("captures", [])
         retries = body.get("retries", [])
         deletes = body.get("deletes", [])
-        if (
-            not isinstance(captures, list)
-            or not all(isinstance(c, dict) for c in captures)
-            or not all(
-                isinstance(ids, list) and all(isinstance(i, str) for i in ids)
-                for ids in (retries, deletes)
-            )
+        spaces = {key: body.get(key, []) for key in SPACE_PUSH_KEYS}
+        if not all(
+            isinstance(entries, list) and all(isinstance(e, dict) for e in entries)
+            for entries in (captures, *spaces.values())
+        ) or not all(
+            isinstance(ids, list) and all(isinstance(i, str) for i in ids)
+            for ids in (retries, deletes)
         ):
             return error("invalid_body", 400)
         results = await run_in_threadpool(
-            _apply_push, store, captures, retries, deletes
+            _apply_push, store, captures, retries, deletes, spaces
         )
         return JSONResponse({"rev": store.rev, "results": results})
 
@@ -482,6 +575,11 @@ def create_app(
         Route("/api/items/{id}", get_item, methods=["GET"]),
         Route("/api/items/{id}", delete_item, methods=["DELETE"]),
         Route("/api/items/{id}/retry", retry_item, methods=["POST"]),
+        Route("/api/items/{id}/spaces", put_item_spaces, methods=["PUT"]),
+        Route("/api/spaces", list_spaces, methods=["GET"]),
+        Route("/api/spaces", create_space, methods=["POST"]),
+        Route("/api/spaces/{id}", rename_space, methods=["PATCH"]),
+        Route("/api/spaces/{id}", delete_space, methods=["DELETE"]),
         Route("/api/sync", pull, methods=["GET"]),
         Route("/api/sync", push, methods=["POST"]),
     ]
@@ -490,7 +588,7 @@ def create_app(
         Middleware(
             CORSMiddleware,
             allow_origins=ALLOWED_ORIGINS,
-            allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
         ),
         Middleware(AuthMiddleware, store=store),
@@ -502,6 +600,32 @@ def _uuid(value: Any) -> str | None:
     return str(uuid.UUID(value)) if value else None
 
 
+def _valid_uuid(value: Any) -> str | None:
+    """The canonical form of a uuid string; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return None
+
+
+def _uuids(value: Any) -> list[str] | None:
+    """A list of uuids in canonical form; None if it is not one."""
+    if not isinstance(value, list):
+        return None
+    ids = [_valid_uuid(entry) for entry in value]
+    return None if None in ids else ids
+
+
+def _space_name(value: Any) -> str | None:
+    """The trimmed name of a space, or None when it is not a valid one."""
+    if not is_text(value):
+        return None
+    name = value.replace("\x00", "").strip()
+    return name if 1 <= len(name) <= MAX_SPACE_NAME else None
+
+
 def _check_capture(body: dict[str, Any]) -> str | None:
     """The error code for a capture body, or None when its optional fields are fine."""
     if body.get("id") is not None:
@@ -510,10 +634,14 @@ def _check_capture(body: dict[str, Any]) -> str | None:
         except (ValueError, AttributeError, TypeError):
             return "invalid_id"
     origin = body.get("captured_from")
-    if origin is not None and origin not in CAPTURE_ORIGINS:
+    if origin is not None and (
+        not isinstance(origin, str) or origin not in CAPTURE_ORIGINS
+    ):
         return "invalid_captured_from"
     if not isinstance(body.get("url"), str):
         return "invalid_url"
+    if "space_ids" in body and _uuids(body["space_ids"]) is None:
+        return "invalid_space_ids"
     for field in PREVIEW_COLUMNS:
         if body.get(field) is not None and not is_text(body[field]):
             return f"invalid_{field}"
@@ -536,12 +664,48 @@ def _preview(body: dict[str, Any]) -> dict[str, str | None]:
 
 
 def _apply_push(
-    store: Store, captures: list[dict], retries: list[str], deletes: list[str]
+    store: Store,
+    captures: list[dict],
+    retries: list[str],
+    deletes: list[str],
+    spaces: dict[str, list[dict]],
 ) -> dict[str, list[dict[str, Any]]]:
-    """Applies captures, then retries, then deletes; each one idempotent."""
-    capture_results = []
+    """Applies the queue in the contract's order, so replaying it changes nothing.
+
+    Space creates and renames, captures, memberships, retries, deletes and space
+    deletes. Of several renames of a space, or changes of one membership, only the
+    last is applied: replaying an earlier one would undo it and redo it.
+    """
+    space_create_results = [_create_space(store, e) for e in spaces["space_creates"]]
+    space_rename_results = _rename_spaces(store, spaces["space_renames"])
+
+    changes = [_membership(e) for e in spaces["memberships"]]
+    final = {(item_id, space_id): op for item_id, space_id, op in filter(None, changes)}
+    # The phone names a capture by its own id, even if it was saved under another.
+    capture_results, saved_as = [], {}
     for entry in captures:
-        capture_results.append(_apply_capture(store, entry))
+        client_id = _valid_uuid(entry.get("id"))
+        removed = {s for (i, s), op in final.items() if i == client_id and op != "add"}
+        result = _apply_capture(store, entry, removed)
+        capture_results.append(result)
+        if result["item_id"]:
+            saved_as[client_id] = result["item_id"]
+
+    membership_results = []
+    for entry, change in zip(spaces["memberships"], changes, strict=True):
+        echo = {key: _echo(entry.get(key)) for key in ("item_id", "space_id")}
+        if change is None:
+            valid_op = entry.get("op") in ("add", "remove")
+            problem = "invalid_id" if valid_op else "invalid_op"
+        else:
+            item_id, space_id, op = change
+            target = saved_as.get(item_id, item_id)
+            last = final[item_id, space_id]
+            problem = store.change_membership(target, space_id, last)
+            if op != last:
+                problem = store.change_membership(target, space_id, op, apply=False)
+        membership_results.append(_result(echo, problem))
+
     retry_results = []
     for item_id in retries:
         try:
@@ -554,17 +718,89 @@ def _apply_push(
     for item_id in deletes:
         ok = store.delete_item(item_id) or store.is_tombstoned(item_id)
         delete_results.append({"id": item_id, "ok": ok})
+    space_delete_results = []
+    for entry in spaces["space_deletes"]:
+        space_id = _valid_uuid(entry.get("id"))
+        problem = None
+        if space_id is None:
+            problem = "invalid_id"
+        elif not (store.delete_space(space_id) or store.is_space_tombstoned(space_id)):
+            problem = "not_found"
+        space_delete_results.append(_result({"id": _echo(entry.get("id"))}, problem))
     return {
+        "space_creates": space_create_results,
+        "space_renames": space_rename_results,
         "captures": capture_results,
+        "memberships": membership_results,
         "retries": retry_results,
         "deletes": delete_results,
+        "space_deletes": space_delete_results,
     }
 
 
-def _apply_capture(store: Store, entry: dict[str, Any]) -> dict[str, Any]:
-    client_id = entry.get("id")
+def _echo(value: Any) -> str | None:
+    """A client's id as it can be sent back in an answer."""
+    return value if is_text(value) else None
+
+
+def _result(ids: dict[str, Any], problem: str | None) -> dict[str, Any]:
+    return {**ids, "ok": problem is None} | ({"error": problem} if problem else {})
+
+
+def _create_space(store: Store, entry: dict[str, Any]) -> dict[str, Any]:
+    space_id = _valid_uuid(entry.get("id"))
+    name = _space_name(entry.get("name"))
+    problem = None
+    if space_id is None:
+        problem = "invalid_id"
+    elif name is None:
+        problem = "invalid_name"
+    else:
+        try:
+            store.create_space(name, space_id)
+        except SpaceDeletedError:
+            problem = "space_deleted"
+    return _result({"id": _echo(entry.get("id"))}, problem)
+
+
+def _rename_spaces(store: Store, entries: list[dict]) -> list[dict[str, Any]]:
+    renames = [(_valid_uuid(e.get("id")), _space_name(e.get("name"))) for e in entries]
+    final = {space_id: name for space_id, name in renames if space_id and name}
+    results = []
+    for entry, (space_id, name) in zip(entries, renames, strict=True):
+        problem = None
+        if space_id is None:
+            problem = "invalid_id"
+        elif name is None:
+            problem = "invalid_name"
+        else:
+            try:
+                store.rename_space(space_id, final[space_id])
+            except SpaceNotFoundError:
+                problem = "not_found"
+            except SpaceDeletedError:
+                problem = "space_deleted"
+        results.append(_result({"id": _echo(entry.get("id"))}, problem))
+    return results
+
+
+def _membership(entry: dict[str, Any]) -> tuple[str, str, str] | None:
+    """(item id, space id, op) of a membership entry, or None if it is not valid."""
+    item_id = _valid_uuid(entry.get("item_id"))
+    space_id = _valid_uuid(entry.get("space_id"))
+    op = entry.get("op")
+    if item_id is None or space_id is None or op not in ("add", "remove"):
+        return None
+    return item_id, space_id, op
+
+
+def _apply_capture(
+    store: Store, entry: dict[str, Any], removed: set[str]
+) -> dict[str, Any]:
+    """`removed` are spaces the same push takes the item out of again."""
+    client_id = _echo(entry.get("id"))
     failure: dict[str, Any] = {"id": client_id, "item_id": None, "duplicate": False}
-    problem = _check_capture({**entry, "id": client_id})
+    problem = _check_capture(entry)
     if problem or client_id is None:
         return {**failure, "error": problem or "invalid_id"}
     item_id = _uuid(client_id)
@@ -578,6 +814,9 @@ def _apply_capture(store: Store, entry: dict[str, Any]) -> dict[str, Any]:
             item_id=item_id,
             created_at=_parse_time(entry.get("captured_at")),
             preview=_preview(entry),
+            space_ids=[
+                s for s in _uuids(entry.get("space_ids", [])) if s not in removed
+            ],
         )
     except InvalidUrlError:
         return {**failure, "error": "invalid_url"}

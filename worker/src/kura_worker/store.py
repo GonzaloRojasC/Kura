@@ -9,6 +9,10 @@ Revision: `meta.rev` is a global counter. Every insert, update or delete of an
 item takes the next value and stamps the row (a delete stamps its tombstone), so
 a client that kept the last `rev` it saw can ask for everything newer.
 
+Spaces: a space change takes the next global `rev`, a membership change bumps the
+item's. A deleted space leaves a tombstone and its id is never used again. An
+item's `space_ids` are in the order they were added; with none it is in the Inbox.
+
 Devices: each paired phone has its own token; only its SHA-256 is kept. Unpairing
 marks the row revoked instead of deleting it, so an old token is never imported
 again. Device changes do not touch `rev`.
@@ -95,6 +99,29 @@ create table if not exists tombstones (
 );
 create index if not exists tombstones_rev_idx on tombstones (rev);
 
+create table if not exists spaces (
+  id text primary key,
+  name text not null,
+  created_at text not null,
+  updated_at text not null,
+  rev integer not null
+);
+create index if not exists spaces_rev_idx on spaces (rev);
+
+create table if not exists item_spaces (
+  item_id text not null references items (id) on delete cascade,
+  space_id text not null references spaces (id) on delete cascade,
+  added_at text not null,
+  primary key (item_id, space_id)
+);
+create index if not exists item_spaces_space_idx on item_spaces (space_id);
+
+create table if not exists space_tombstones (
+  id text primary key,
+  rev integer not null
+);
+create index if not exists space_tombstones_rev_idx on space_tombstones (rev);
+
 create table if not exists meta (key text primary key, value text not null);
 insert or ignore into meta (key, value) values ('rev', '0');
 
@@ -121,7 +148,12 @@ create virtual table if not exists items_fts using fts5(
 );
 """
 
-# Everything an Item carries; `content_md` stays out of lists and sync.
+SPACE_COLUMNS = "id, name, created_at, updated_at, rev"
+
+# The `space` filter's value for items that belong to no space.
+INBOX = "inbox"
+
+# Everything an Item carries besides `space_ids`; `content_md` stays out of lists and sync.
 ITEM_COLUMNS = (
     "id, url, canonical_url, source, status, last_error, captured_from, title, "
     "author, published_at, thumbnail_url, summary, key_points, tags, content_type, "
@@ -143,6 +175,14 @@ class ItemNotFoundError(LookupError):
 
 class NotFailedError(Exception):
     """Only a failed item can be retried."""
+
+
+class SpaceNotFoundError(LookupError):
+    pass
+
+
+class SpaceDeletedError(Exception):
+    """A deleted space's id is never used again."""
 
 
 @dataclass(frozen=True)
@@ -171,11 +211,23 @@ def clean(value):
     return value
 
 
-def item_from_row(row: sqlite3.Row) -> dict[str, Any]:
+def item_from_row(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     item = dict(row)
     for key in ("key_points", "tags", "metadata"):
         item[key] = json.loads(item[key])
+    item["space_ids"] = _space_ids(conn, item["id"])
     return item
+
+
+def _space_ids(conn: sqlite3.Connection, item_id: str) -> list[str]:
+    return [
+        row[0]
+        for row in conn.execute(
+            "select space_id from item_spaces where item_id = ?"
+            " order by added_at, rowid",
+            (item_id,),
+        )
+    ]
 
 
 class Store:
@@ -271,12 +323,14 @@ class Store:
         item_id: str | None = None,
         created_at: datetime | None = None,
         preview: dict[str, str | None] | None = None,
+        space_ids: list[str] | None = None,
     ) -> CaptureResult:
         """Saves a link and queues its job, or returns the item already saved.
 
         Raises InvalidUrlError. An item is the same when it has the canonical URL
         or the id the client chose, so replaying a capture is harmless. A preview
         only fills what is still empty on an item that has not been processed.
+        `space_ids` are added to the item's; unknown or deleted ones are dropped.
         """
         normalized = normalize_url(url)
         with self.write() as conn:
@@ -286,6 +340,8 @@ class Store:
             ).fetchone()
             if existing is not None:
                 self._fill_preview(conn, existing["id"], preview)
+                if self._add_spaces(conn, existing["id"], space_ids or []):
+                    self._touch_item(conn, existing["id"])
                 return CaptureResult(self._item(conn, existing["id"]), True)
             new_id = item_id or str(uuid.uuid4())
             now = self.now()
@@ -307,6 +363,7 @@ class Store:
             )
             conn.execute("delete from tombstones where id = ?", (new_id,))
             self._fill_preview(conn, new_id, preview, rev=rev)
+            self._add_spaces(conn, new_id, space_ids or [])
             self.reindex(conn, new_id)
             self.enqueue(conn, new_id)
             return CaptureResult(self._item(conn, new_id), False)
@@ -352,19 +409,39 @@ class Store:
             (item_id, now, now, now),
         )
 
+    def _add_spaces(
+        self, conn: sqlite3.Connection, item_id: str, space_ids: list[str]
+    ) -> bool:
+        """Adds the item to the spaces that exist; True if any was new."""
+        now = self.now()
+        added = 0
+        for space_id in space_ids:
+            added += conn.execute(
+                "insert or ignore into item_spaces (item_id, space_id, added_at)"
+                " select ?, id, ? from spaces where id = ?",
+                (item_id, now, space_id),
+            ).rowcount
+        return added > 0
+
+    def _touch_item(self, conn: sqlite3.Connection, item_id: str) -> None:
+        conn.execute(
+            "update items set updated_at = ?, rev = ? where id = ?",
+            (self.now(), self.next_rev(conn), item_id),
+        )
+
     @staticmethod
     def _item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
         row = conn.execute(
             f"select {ITEM_COLUMNS} from items where id = ?", (item_id,)
         ).fetchone()
-        return item_from_row(row)
+        return item_from_row(conn, row)
 
     def get_item(self, item_id: str) -> dict[str, Any] | None:
         with self.read() as conn:
             row = conn.execute(
                 f"select {ITEM_COLUMNS} from items where id = ?", (item_id,)
             ).fetchone()
-            return item_from_row(row) if row else None
+            return item_from_row(conn, row) if row else None
 
     def get_content(self, item_id: str) -> str | None:
         with self.read() as conn:
@@ -374,8 +451,9 @@ class Store:
             return row[0] if row else None
 
     def list_items(
-        self, q: str | None = None, limit: int = 100
+        self, q: str | None = None, limit: int = 100, space: str | None = None
     ) -> list[dict[str, Any]]:
+        """Newest first, or best match for `q`; `space` is a space id or INBOX."""
         limit = min(max(limit, 1), MAX_LIMIT)
         terms = re.findall(r"\w+", q or "")
         with self.read() as conn:
@@ -383,19 +461,22 @@ class Store:
                 if not terms:
                     return []
                 match = " ".join(f'"{term}"*' for term in terms)
+                where, params = _in_space("i", space)
                 rows = conn.execute(
                     f"select {_prefixed('i')} from items_fts f join items i on i.id = f.item_id"
-                    " where items_fts match ?"
+                    f" where items_fts match ? and {where}"
                     " order by bm25(items_fts, 0.0, 10.0, 5.0, 8.0, 1.0), i.created_at desc"
                     " limit ?",
-                    (match, limit),
+                    (match, *params, limit),
                 ).fetchall()
             else:
+                where, params = _in_space("items", space)
                 rows = conn.execute(
-                    f"select {ITEM_COLUMNS} from items order by created_at desc, id limit ?",
-                    (limit,),
+                    f"select {ITEM_COLUMNS} from items where {where}"
+                    " order by created_at desc, id limit ?",
+                    (*params, limit),
                 ).fetchall()
-            return [item_from_row(row) for row in rows]
+            return [item_from_row(conn, row) for row in rows]
 
     def delete_item(self, item_id: str) -> bool:
         """Deletes the item and its job, leaving a tombstone. False if unknown."""
@@ -460,7 +541,7 @@ class Store:
         with self.read() as conn:
             rev = self.rev
             items = [
-                item_from_row(r)
+                item_from_row(conn, r)
                 for r in conn.execute(
                     f"select {columns} from items where rev > ? order by rev",
                     (since,),
@@ -474,6 +555,173 @@ class Store:
                 )
             ]
             return rev, items, deleted
+
+    # -- spaces and memberships ---------------------------------------------
+
+    def create_space(
+        self, name: str, space_id: str | None = None
+    ) -> tuple[dict[str, Any], bool]:
+        """The space and whether it is new; an existing id is returned unchanged.
+
+        Raises SpaceDeletedError.
+        """
+        space_id = space_id or str(uuid.uuid4())
+        with self.write() as conn:
+            if self._space_tombstoned(conn, space_id):
+                raise SpaceDeletedError(space_id)
+            existing = self._space(conn, space_id)
+            if existing is not None:
+                return existing, False
+            now = self.now()
+            conn.execute(
+                "insert into spaces (id, name, created_at, updated_at, rev)"
+                " values (?, ?, ?, ?, ?)",
+                (space_id, clean(name), now, now, self.next_rev(conn)),
+            )
+            return self._space(conn, space_id), True
+
+    def rename_space(self, space_id: str, name: str | None) -> dict[str, Any]:
+        """Renames the space; with no name it only checks that it is there.
+
+        Raises SpaceNotFoundError or SpaceDeletedError.
+        """
+        with self.write() as conn:
+            space = self._space(conn, space_id)
+            if space is None:
+                if self._space_tombstoned(conn, space_id):
+                    raise SpaceDeletedError(space_id)
+                raise SpaceNotFoundError(space_id)
+            if name is None or clean(name) == space["name"]:
+                return space
+            conn.execute(
+                "update spaces set name = ?, updated_at = ?, rev = ? where id = ?",
+                (clean(name), self.now(), self.next_rev(conn), space_id),
+            )
+            return self._space(conn, space_id)
+
+    def delete_space(self, space_id: str) -> bool:
+        """Deletes the space, never its items. False if unknown."""
+        with self.write() as conn:
+            if self._space(conn, space_id) is None:
+                return False
+            members = conn.execute(
+                "select item_id from item_spaces where space_id = ?", (space_id,)
+            ).fetchall()
+            conn.execute("delete from item_spaces where space_id = ?", (space_id,))
+            for member in members:
+                self._touch_item(conn, member["item_id"])
+            conn.execute("delete from spaces where id = ?", (space_id,))
+            conn.execute(
+                "insert into space_tombstones (id, rev) values (?, ?)",
+                (space_id, self.next_rev(conn)),
+            )
+            return True
+
+    def is_space_tombstoned(self, space_id: str) -> bool:
+        with self.read() as conn:
+            return self._space_tombstoned(conn, space_id)
+
+    def list_spaces(self) -> dict[str, Any]:
+        """Every space with its item count, plus the Inbox and All counts."""
+        with self.read() as conn:
+            spaces = [
+                dict(row)
+                for row in conn.execute(
+                    f"select {SPACE_COLUMNS}, (select count(*) from item_spaces m"
+                    " where m.space_id = spaces.id) as item_count from spaces"
+                )
+            ]
+            where, params = _in_space("items", INBOX)
+            inbox = conn.execute(
+                f"select count(*) from items where {where}", params
+            ).fetchone()[0]
+            total = conn.execute("select count(*) from items").fetchone()[0]
+        spaces.sort(key=lambda s: (s["name"].casefold(), s["created_at"], s["id"]))
+        return {"spaces": spaces, "inbox_count": inbox, "all_count": total}
+
+    def set_item_spaces(self, item_id: str, space_ids: list[str]) -> dict[str, Any]:
+        """Replaces the item's spaces; unknown or deleted ids are dropped.
+
+        Raises ItemNotFoundError.
+        """
+        with self.write() as conn:
+            if not conn.execute(
+                "select 1 from items where id = ?", (item_id,)
+            ).fetchone():
+                raise ItemNotFoundError(item_id)
+            removed = [s for s in _space_ids(conn, item_id) if s not in space_ids]
+            for space_id in removed:
+                self._remove_space(conn, item_id, space_id)
+            if self._add_spaces(conn, item_id, space_ids) or removed:
+                self._touch_item(conn, item_id)
+            return self._item(conn, item_id)
+
+    def change_membership(
+        self, item_id: str, space_id: str, op: str, *, apply: bool = True
+    ) -> str | None:
+        """Adds or removes one space of an item; the error code if it cannot.
+
+        Without `apply` it only says whether it could. Removing from a space that
+        is gone has nothing left to do, so it is not an error.
+        """
+        with self.write() as conn:
+            if not conn.execute(
+                "select 1 from items where id = ?", (item_id,)
+            ).fetchone():
+                return "not_found"
+            if op == "add" and self._space(conn, space_id) is None:
+                if self._space_tombstoned(conn, space_id):
+                    return "space_deleted"
+                return "not_found"
+            if apply:
+                if op == "add":
+                    changed = self._add_spaces(conn, item_id, [space_id])
+                else:
+                    changed = self._remove_space(conn, item_id, space_id)
+                if changed:
+                    self._touch_item(conn, item_id)
+            return None
+
+    @staticmethod
+    def _remove_space(conn: sqlite3.Connection, item_id: str, space_id: str) -> bool:
+        removed = conn.execute(
+            "delete from item_spaces where item_id = ? and space_id = ?",
+            (item_id, space_id),
+        )
+        return removed.rowcount > 0
+
+    @staticmethod
+    def _space(conn: sqlite3.Connection, space_id: str) -> dict[str, Any] | None:
+        row = conn.execute(
+            f"select {SPACE_COLUMNS} from spaces where id = ?", (space_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def _space_tombstoned(conn: sqlite3.Connection, space_id: str) -> bool:
+        row = conn.execute(
+            "select 1 from space_tombstones where id = ?", (space_id,)
+        ).fetchone()
+        return row is not None
+
+    def space_changes_since(self, since: int) -> tuple[list[dict[str, Any]], list[str]]:
+        """Spaces changed after `since`, and the ids of those deleted after it."""
+        with self.read() as conn:
+            spaces = [
+                dict(row)
+                for row in conn.execute(
+                    f"select {SPACE_COLUMNS} from spaces where rev > ? order by rev",
+                    (since,),
+                )
+            ]
+            deleted = [
+                row["id"]
+                for row in conn.execute(
+                    "select id from space_tombstones where rev > ? order by rev",
+                    (since,),
+                )
+            ]
+            return spaces, deleted
 
     # -- pairing and devices ------------------------------------------------
 
@@ -715,6 +963,16 @@ def _hash(token: str) -> str:
 
 def _prefixed(alias: str) -> str:
     return ", ".join(f"{alias}.{c.strip()}" for c in ITEM_COLUMNS.split(","))
+
+
+def _in_space(alias: str, space: str | None) -> tuple[str, tuple[str, ...]]:
+    """A `where` condition on the items table named `alias`, and its parameters."""
+    if space is None:
+        return "1", ()
+    member = f"select 1 from item_spaces m where m.item_id = {alias}.id"
+    if space == INBOX:
+        return f"not exists ({member})", ()
+    return f"exists ({member} and m.space_id = ?)", (space,)
 
 
 def _iso_or_none(value: Any) -> str | None:

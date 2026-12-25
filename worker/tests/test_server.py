@@ -12,7 +12,7 @@ ITEM_KEYS = {
     "id", "url", "canonical_url", "source", "status", "last_error", "captured_from",
     "title", "author", "published_at", "thumbnail_url", "summary", "key_points", "tags",
     "content_type", "language", "metadata", "created_at", "updated_at", "processed_at",
-    "rev",
+    "rev", "space_ids",
 }  # fmt: skip
 
 
@@ -393,6 +393,8 @@ def test_deleting_an_item_is_a_204_and_it_shows_up_as_a_tombstone_in_sync(client
         "rev": 2,
         "items": [],
         "deleted": [{"id": item["id"], "rev": 2}],
+        "spaces": [],
+        "deleted_spaces": [],
     }
 
 
@@ -441,6 +443,8 @@ def test_sync_since_a_rev_returns_only_what_changed_after_it(client):
         "rev": 2,
         "items": [],
         "deleted": [],
+        "spaces": [],
+        "deleted_spaces": [],
     }
 
 
@@ -475,6 +479,10 @@ def test_pushing_a_capture_creates_the_item_with_the_client_id_and_time(client, 
         "captures": [{"id": UUID_A, "item_id": UUID_A, "duplicate": False}],
         "retries": [],
         "deletes": [],
+        "space_creates": [],
+        "space_renames": [],
+        "memberships": [],
+        "space_deletes": [],
     }
     item = store.get_item(UUID_A)
     assert (item["captured_from"], item["status"]) == ("android", "pending")
@@ -586,6 +594,7 @@ def test_captures_are_applied_before_retries_and_deletes(client):
 def test_an_empty_or_malformed_push_is_handled(client):
     assert client.post("/api/sync", json={}).json()["results"] == {
         "captures": [], "retries": [], "deletes": [],
+        "space_creates": [], "space_renames": [], "memberships": [], "space_deletes": [],
     }  # fmt: skip
     assert client.post("/api/sync", json={"captures": "x"}).status_code == 400
     assert client.post("/api/sync", content=b"nope").status_code == 400
