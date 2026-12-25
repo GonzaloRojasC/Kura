@@ -1,0 +1,45 @@
+# Phase 6 — Designed UI
+
+Objective: replace the plain library UI with the design the user approved, on desktop (Tauri) and Android (Capacitor), in Spanish.
+Branch: `main` (trunk-based, push after each verified commit). Delivery: work-unit commits. Test runner: `cd web && npm test` (vitest), plus `npm run lint`, `npx tsc --noEmit`, `npm run build`.
+
+## Specs
+
+- S1 — The look follows the approved prototypes `design/proposals/c-plano.html` (desktop) and `design/proposals/phone.html` (phone). These stay local and gitignored; the rules below are the contract:
+  - Flat charcoal cards on near-black, large radii, one solid orange accent card. User: "No me gusta esos detalles azules, quiero algo mas mas estilo el estilo de estas capturas".
+  - Warm blurred blobs moving slowly behind the content. User: "te dije que tenga como un ejecto de manchas difumidas en movimiento" and "el azul no me cuadra tanto, busca armoziar mejor todo". Blobs are orange, peach and dark rust; no blue anywhere.
+  - Minimal monochrome icons per source, a filter by source, frequent tags, kept tidy. User: "quiero que se tenga los inconos de las fuentes, osea de youtube, instagrama , linkedin y asi, pero minimalista que armonice, tambien lsitar por fuentes y checa si es util agregar otras cosas adicionales como tags o no se, pero que no se vea tan desordenado o lleno en exceso la vista".
+  - Pixel-art type (Silkscreen) for the logo, view titles, big numbers and small section labels; Geist for content. User: "la letra p[ixelart creo que busca donde colocarla tambien aparte de elnombre nomas de la app, pero que todfo quede armonizado". Small pixel labels at 11–14 px (user: "el textpo de inbox y similarees es muy oequeño").
+  - A time filter and the item's details on hover. User: "fijate en filtros o poner hora o cuando acerco el cursos se ven lso daros de la tarjeta". Hover details sit on a solid dark panel (user: "el fondoo no siempre es a favor de leer el texto que sale").
+  - Loading card: a dark card at the final size with a warm breathing glow and step labels, no sweep. User: "quiero que sea vea el tamaño de laa tarjeta de color oscuro como la que salen de crear imagen, con detalles naranja o rojo, tu ve. pero no quiero que sea como un escaner".
+  - Thumbnails muted until hovered, so source colors do not clash.
+  - Links without a thumbnail get a generated warm cover (tone from the domain, pixel dither, the site's initial or the source icon). User: "no me gusta que se vea gris, crea un estilo mejor tanto para las paginas que no pueden extrearse una captura de navegador (articulo) o etc".
+  - The logo stays visible when the left sidebar is collapsed. User: "me gustaria que sea vea el logo tambien cuando esta cerrada la barra izquierda."
+- S2 — (roadmap S19) Spanish UI: "me gustaría que el principal sea español y posteriormente cambiarlo a una configuración que acepte más de un idioma como inglés y español, pero por el momento que solo sea español." Every user-facing string lives in one module, error messages included.
+- S3 — (roadmap L5) Bento library: "el como se acomodan las miniatturas de las fuentes deben ser en estilo bento, cambia por el tipo de fuente, si es articulo, video vertical (tiktok, instagrma, etc) yooutueb video horizontal y asi". Shape comes from the URL by code: YouTube watch and youtu.be are wide, TikTok, Reels and Shorts are tall, articles are text covers, everything else is square.
+- S4 — (roadmap L4) "Mantener GSAP": GSAP (`gsap` + `@gsap/react`) is the only animation library; animations respect `prefers-reduced-motion`.
+- S5 — The phone layout: space pills and icon-only source pills, a 2-column bento, a bottom tab bar with the orange add button in the middle, a detail bottom sheet, the share-to-space sheet, and an "En espera" badge on links captured on the phone that the PC has not processed.
+- S6 — Nothing that works today is lost: capture, search, spaces (create, rename, delete, file a link), retry, delete, PC status, pairing and devices, PC settings, sync, and the share picker.
+
+## Tasks
+
+| ID | Specs | Route | Status | Evidence |
+|---|---|---|---|---|
+| T1 | S1, S3 | inline | pending | |
+| T2 | S2, S4 | inline | pending | |
+| T3 | S1, S3, S4, S6 | inline | pending | |
+| T4 | S1, S5, S6 | inline | pending | |
+| T5 | S1–S6 | inline | pending | |
+
+- T1 — Pure UI helpers with tests: source kind and tile shape from the URL, relative time in Spanish, cover tone and initial from the domain, frequent tags, time window filter.
+- T2 — Foundation: GSAP deps, Silkscreen via `next/font`, theme tokens, `lang="es"`, the Spanish strings module and Spanish error messages.
+- T3 — Desktop library: collapsible sidebar, header and search, overview row, filters, bento tiles (muted thumbnails, hover panel, covers, loading card, failed state), create menu, detail panel with spaces, retry, delete.
+- T4 — Phone layout and the remaining screens restyled: tab bar, sheets, share picker, sync, settings, devices and pairing.
+- T5 — Full checks, desktop and APK builds, install, device check with the user.
+
+Route evidence: no Writer trigger reason. The units share the same components (tiles, strings, tokens), so they are not independent; the parent writes inline.
+
+## Log
+
+- L1 (2026-12-25, user): "por ahora si, ahora continuemos con lo que tengamos" (after approving the prototypes; phase 6 starts implementation).
+- L2 (2026-12-25): the design came out of a long prototype iteration; S1 collects the user's verbatim corrections. The user retired the local design skill ("No uses la skill mejor a partir de ahora poque te limita"); it is archived and not used.
