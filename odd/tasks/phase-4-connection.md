@@ -13,6 +13,7 @@ From `odd/tasks/roadmap-phases-4-9.md` S1–S7 (user's words quoted there):
 - S4 — Drop Tailscale: `KURA_SYNC_HOST` is removed from the code and docs. Non-loopback requests still need a device token. Windows firewall: allow on private networks only (documented).
 - S5 — Link preview at share time: "que solamente en el celular se capture la metadata y se sincronice". The phone reads Open Graph / oEmbed (title, thumbnail, author) without AI; empty when the page hides them. The preview travels with the capture and the PC shows it until processing replaces it.
 - S6 — Full text on the phone: "mejor que se quede toda las transcripcion en el celular tambien, me retracto". Sync can include `content_md`; the phone stores it and reads it offline.
+- S8 — PC identity before the token (from the T2 report): a device on the same Wi-Fi could announce the paired `pc_id` and receive the phone's bearer token. The phone must verify the PC with `POST /api/hello` before sending its token to any discovered address. Plain HTTP stays; docs say to sync only on trusted Wi-Fi.
 - S7 — Installer folder: the NSIS default (`%LOCALAPPDATA%\Kura`) equals the data directory; install to `%LOCALAPPDATA%\Programs\Kura` instead.
 
 ## API contract changes
@@ -25,16 +26,18 @@ From `odd/tasks/roadmap-phases-4-9.md` S1–S7 (user's words quoted there):
 - Auth: a non-loopback request needs `Authorization: Bearer <device token>` of a non-revoked device (constant-time compare of hashes); success updates the device's `last_seen_at`. The old single `token` file is imported once as a device named "Legacy device" so an already-paired phone keeps working until re-paired.
 - `GET /api/sync?since=<rev>&content=1` → items also carry `content_md`.
 - `POST /api/sync` captures and `POST /api/items` accept optional `title`, `thumbnail_url`, `author` (strings, length-limited, http(s) thumbnail only); stored until the worker writes its own result.
+- `POST /api/hello` (any address, no token; body capped like `/api/pair`) body `{device_id, nonce}` → 200 `{pc_id, proof}` where `proof` = hex HMAC-SHA256(key = the device's stored token hash bytes (sha256 of the token), message = `nonce + ":" + pc_id`); 404 `{error:"unknown_device"}` for unknown or revoked devices; 400 `{error:"invalid_body"}` for a missing/invalid nonce (16–128 chars). The phone sends its bearer token to a discovered address only after this proof verifies (S8).
 - Loopback-only endpoints answer 403 `{error:"loopback_only"}` from other addresses even with a valid token.
 
 ## Tasks
 
 | ID | Specs | Route | Status | Commit |
 |----|-------|-------|--------|--------|
-| T1 | S1, S2, S3, S4, S5 (server side), S6 (server side) | delegated, parallel with T2 (disjoint: `worker/`) | pending | |
-| T2 | S1, S2, S3, S5, S6 (clients) | delegated, parallel with T1 (disjoint: `web/`, `mobile/`) | pending | |
-| T3 | S7 | inline (desktop config) | pending | |
+| T1 | S1, S2, S3, S4, S5 (server side), S6 (server side) | delegated, parallel with T2 (disjoint: `worker/`) | done; verifier PASS; RDD approved | 315386a, 67152ef |
+| T2 | S1, S2, S3, S5, S6 (clients) | delegated, parallel with T1 (disjoint: `web/`, `mobile/`) | done (runtime on device pending) | 1f50179 |
+| T3 | S7 | inline (desktop config) | done (generated installer.nsi includes the hook; RDD medium, under_budget) | 3f43390 |
 | T4 | S4 docs, all | inline: READMEs, device check on the phone | pending | |
+| T5 | S8 + review advisories | delegated (context backstop), worker + web | pending | |
 
 Route evidence: T1 and T2 are independent units of several hundred lines with disjoint surfaces, launched together against the contract above; the parent context is past the long-session backstop. Risk: item 2 (auth, tokens, pairing, LAN exposure) → independent verifier after T1/T2, RDD assess per commit.
 
@@ -43,3 +46,5 @@ Route evidence: T1 and T2 are independent units of several hundred lines with di
 - L1 (2026-12-25, user): "te acuerdas que tenemais consas instaladas y creadas en dockers, creo que estan que ocupan espacio. Por la parte de supabase y vercel ya estan borradas.  Y arranca con la fase 4"
 - L2 (2026-12-25): baseline on `main` 5c534a7: worker 291 passed + ruff clean, web 101 passed + lint clean, desktop 6 passed. Kura's local Supabase containers, volumes, network and images removed from Docker (~8 GB) with the user's approval; `blueflow-lab` untouched.
 - L3 (2026-12-25): Tauri's NSIS template sets `StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"` for currentUser, then `RestorePreviousInstallLocation` (a previous install's folder wins) — confirms S7. Capacitor stays on 8: plugin majors 9 need core 9 (Node 24); use `@capacitor-mlkit/barcode-scanning@8`, `@capacitor/app@8`, `@capacitor/network@8`.
+- L4 (2026-12-25): T1 336 passed; independent verifier PASS on S1–S6 server side, no blockers; notes fixed in 67152ef (lone surrogate / deep nesting → 400, `/api/pair` body capped at 4096 → 413, wrong tokens no longer take the write lock); 341 passed. RDD review (risk, resilience, reliability) approved and acknowledged; advisories: legacy token not rotated by replacing the file, no warning for a leftover `KURA_SYNC_HOST`, plain HTTP on the LAN, `token` prints a revoked legacy token silently, preview fields not checked with `is_text`, unpaginated first full-text sync, `last_seen_at` write failure turns a valid request into a 500.
+- L5 (2026-12-25): T2 128 web tests, lint, tsc, build, `npm run sync`, `assembleDebug` OK. mDNS via `@devioarts/capacitor-mdns@0.2.0` (peer core ^8). Writer flagged that discovery + plain HTTP lets a spoofer get the token → S8/T5.
