@@ -158,33 +158,33 @@
 .k-tile.square, .k-tile.article { grid-row: span 2; }
 .k-tile img.k-thumb {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block;
-  filter: saturate(0.45) brightness(0.82) contrast(1.05); transition: filter 0.35s ease, transform 0.6s cubic-bezier(.2, .7, .2, 1);
+  transition: transform 0.6s cubic-bezier(.2, .7, .2, 1);
 }
-.k-tile:hover img.k-thumb, .k-tile:focus-visible img.k-thumb { filter: none; transform: scale(1.04); }
-@media (hover: none) { .k-tile img.k-thumb { filter: saturate(0.6) brightness(0.88); } }
+.k-tile:hover img.k-thumb, .k-tile:focus-visible img.k-thumb { transform: scale(1.04); }
 .k-src { position: absolute; top: 9px; left: 9px; z-index: 2; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: rgba(10, 10, 10, 0.78); color: var(--text); }
 .k-badge { position: absolute; bottom: 9px; right: 9px; z-index: 2; height: 24px; padding: 0 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; background: rgba(10, 10, 10, 0.8); font: 11px var(--mono); color: #ffb37a; }
 .k-badge i { width: 6px; height: 6px; border-radius: 2px; background: var(--accent); }
 .k-badge.failed { color: #ff9a8a; }
 .k-badge.failed i { background: #e0442a; }
 
-/* Hover details on a solid frosted panel; on articles, under the headline. */
+/* Title always on a dark gradient at the bottom of the thumbnail, so it reads on any image. */
 .k-info {
-  position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3; padding: 10px 12px; border-radius: 12px;
-  background: rgba(12, 12, 12, 0.86); backdrop-filter: blur(18px); box-shadow: 0 0 0 1px var(--line);
-  opacity: 0; transform: translateY(8px); pointer-events: none;
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 44px 14px 12px; pointer-events: none;
+  background: linear-gradient(to top, rgba(6, 6, 6, 0.92) 0%, rgba(6, 6, 6, 0.7) 45%, rgba(6, 6, 6, 0) 100%);
 }
+.k-tile:not(.cover) .k-badge { top: 9px; bottom: auto; }
 .k-info h4 { font-size: 14px; font-weight: 600; line-height: 1.3; color: #f4f4f4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .k-row { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font: 11px var(--mono); color: var(--muted); }
 .k-row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .k-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; font: 11px var(--mono); color: #bdbdbd; }
-/* On touch screens the first tap shows the details, the second opens the link. */
-.k-tile.peek .k-info { opacity: 1; transform: none; }
-.k-tile.peek img.k-thumb { filter: none; }
+/* Tags appear on hover; on touch screens they stay in the detail view. */
+.k-info .k-tags { max-height: 0; opacity: 0; overflow: hidden; margin-top: 0; transition: max-height 0.3s ease, opacity 0.25s ease, margin-top 0.3s ease; }
+.k-tile:hover .k-info .k-tags, .k-tile:focus-visible .k-info .k-tags { max-height: 40px; opacity: 1; margin-top: 6px; }
 @media (max-width: 767px), (hover: none) and (max-height: 600px) {
-  .k-info { left: 6px; right: 6px; bottom: 6px; padding: 8px 10px; border-radius: 10px; }
+  .k-info { padding: 36px 10px 9px; }
   .k-info h4 { font-size: 13px; }
   .k-info .k-tags { display: none; }
+  .k-tile.tall .k-info .k-row span:first-child, .k-tile.square .k-info .k-row span:first-child { display: none; }
 }
 
 /* Articles and links without a thumbnail: a generated warm cover. */
@@ -301,11 +301,8 @@
 }
 
 /* Hover reveals (CSS transitions; GSAP drives the larger motions). */
-.k-info { transition: opacity 0.25s ease, transform 0.25s ease; }
-.k-tile:hover .k-info, .k-tile:focus-visible .k-info { opacity: 1; transform: none; }
 .k-tile.cover .k-more { transition: max-height 0.3s ease, opacity 0.25s ease; }
 .k-tile.cover:hover .k-more, .k-tile.cover:focus-visible .k-more { max-height: 90px; opacity: 1; }
-.k-tile.cover.peek .k-more { max-height: 90px; opacity: 1; }
 @media (max-width: 767px), (hover: none) and (max-height: 600px) { .k-tile.cover .k-more .k-tags { display: none; } }
 
 /* A sync problem shown over the phone layout; tap to dismiss. */
@@ -324,3 +321,10 @@
 @media (max-width: 767px), (hover: none) and (max-height: 600px) {
   .k-app::before { content: ""; position: fixed; z-index: 29; top: 0; left: 0; right: 0; height: var(--sat); pointer-events: none; background: rgba(10, 10, 10, 0.94); }
 }
+
+/* Create forms: room between the field and its buttons. */
+.k-create-form { display: flex; flex-direction: column; gap: 14px; }
+.k-form-label { display: block; margin: 18px 0 10px; }
+/* Renaming a space: the field on its own line, the buttons under it. */
+form.k-space-actions { flex-wrap: wrap; gap: 10px; }
+form.k-space-actions .k-field { flex: 1 1 100%; }

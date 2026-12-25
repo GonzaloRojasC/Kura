@@ -81,7 +81,6 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices }: Sideba
         <Mark size={24} />
         <span className="k-wordmark k-fade">{ES.appName}</span>
       </div>
-      <div className="k-section k-label k-fade">{ES.nav.library}</div>
       {nav("all", ES.nav.all, <Icon name="all" />, spaces?.all_count)}
       {nav("inbox", ES.nav.inbox, <Icon name="inbox" />, spaces?.inbox_count, true)}
       {(spaces?.spaces.length ?? 0) > 0 && <div className="k-section k-label k-fade">{ES.nav.spacesSection}</div>}

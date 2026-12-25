@@ -45,7 +45,6 @@ const HEALTH_POLL_MS = 5_000;
 const neverChanges = () => () => {};
 const desktopBackend = () => asHttpBackend(getBackend());
 /** Touch screens have no hover: the first tap shows a tile's details. */
-const isTouch = () => window.matchMedia("(hover: none)").matches;
 /** Order of the views, so the phone can slide left or right between them. */
 const viewOrder = (view: string, spaceIds: string[]) => (view === "all" ? 0 : view === "inbox" ? 1 : 2 + spaceIds.indexOf(view));
 
@@ -75,7 +74,6 @@ export function Library() {
   const [tag, setTag] = useState<string | null>(null);
   const [when, setWhen] = useState<TimeWindow>("all");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [peekId, setPeekId] = useState<string | null>(null);
   const [panel, setPanel] = useState<PanelName | null>(null);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -321,6 +319,14 @@ export function Library() {
   const flipState = useRef<Flip.FlipState | null>(null);
   /** Called from the filter handlers, before the state changes, to remember where each tile was. */
   const rememberTiles = () => {
+    // Filtering from far down the list: jump back to the filters first, so the cards above
+    // never get cut while the page shrinks under the reflowing tiles.
+    const scroller = main.current;
+    const anchor = scroller?.querySelector<HTMLElement>(".k-filters, .k-scroller");
+    if (scroller && anchor && anchor.offsetParent) {
+      const above = anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      if (above < 0) scroller.scrollTop += above - 12;
+    }
     const current = bento.current?.querySelectorAll<HTMLElement>(".k-tile");
     if (!prefersReducedMotion() && current?.length) flipState.current = Flip.getState(current);
   };
@@ -350,14 +356,7 @@ export function Library() {
     setWhen(next);
   };
 
-  const openTile = (item: Item) => {
-    if (isTouch() && peekId !== item.id && item.status !== "processing") {
-      setPeekId(item.id);
-      return;
-    }
-    setPeekId(null);
-    setOpenId(item.id);
-  };
+  const openTile = (item: Item) => setOpenId(item.id);
 
   const emptyText = searching
     ? ES.empty.search
@@ -448,7 +447,7 @@ export function Library() {
             ) : (
               <div className="k-bento">
                 {visible.map((item) => (
-                  <Tile key={item.id} item={item} now={now} waiting={waiting(item)} peeked={peekId === item.id} onOpen={openTile} />
+                  <Tile key={item.id} item={item} now={now} waiting={waiting(item)} onOpen={openTile} />
                 ))}
               </div>
             )}

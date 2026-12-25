@@ -86,8 +86,8 @@ export function SpacesList({ spaces, view, onView, onCreate }: SpacesListProps) 
           ))}
         </div>
       )}
-      <span className="k-label">{ES.spacesPanel.create}</span>
-      <CreateForm mode="space" onLink={async () => false} onSpace={onCreate} onDone={() => {}} />
+      <span className="k-label k-form-label">{ES.spacesPanel.create}</span>
+      <CreateForm mode="space" onLink={async () => false} onSpace={onCreate} onDone={() => {}} cancelable={false} />
     </>
   );
 }

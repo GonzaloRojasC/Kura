@@ -15,10 +15,12 @@ interface CreateFormProps {
   onLink: (url: string) => Promise<boolean>;
   onSpace: (name: string) => Promise<boolean>;
   onDone: () => void;
+  /** Hide the cancel button where there is nothing to close (the phone spaces sheet). */
+  cancelable?: boolean;
 }
 
 /** The form to add a link or create a space; used by the desktop menu and the phone sheet. */
-export function CreateForm({ mode, onLink, onSpace, onDone }: CreateFormProps) {
+export function CreateForm({ mode, onLink, onSpace, onDone, cancelable = true }: CreateFormProps) {
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const submit = async (event: FormEvent) => {
@@ -34,7 +36,7 @@ export function CreateForm({ mode, onLink, onSpace, onDone }: CreateFormProps) {
     }
   };
   return (
-    <form onSubmit={submit}>
+    <form onSubmit={submit} className="k-create-form">
       <input
         className="k-field"
         type={mode === "link" ? "url" : "text"}
@@ -47,9 +49,11 @@ export function CreateForm({ mode, onLink, onSpace, onDone }: CreateFormProps) {
         autoCapitalize={mode === "link" ? "none" : undefined}
       />
       <div className="k-actions" style={{ justifyContent: "flex-end" }}>
-        <button type="button" className="k-btn ghost small" onClick={onDone}>
-          {ES.create.cancel}
-        </button>
+        {cancelable && (
+          <button type="button" className="k-btn ghost small" onClick={onDone}>
+            {ES.create.cancel}
+          </button>
+        )}
         <button type="submit" className="k-btn primary small" disabled={saving || !text.trim()}>
           {saving ? ES.create.saving : mode === "link" ? ES.create.save : ES.create.create}
         </button>
