@@ -191,6 +191,15 @@ class JobQueue:
                 (*columns.values(), store.now(), store.next_rev(conn), job["item_id"]),
             )
             store.reindex(conn, job["item_id"])
+            if s is not None:
+                store.log_tokens(
+                    conn,
+                    "summary",
+                    item_id=job["item_id"],
+                    provider=s.provider,
+                    input_tokens=s.input_tokens,
+                    output_tokens=s.output_tokens,
+                )
             return True
 
     def _resolve_short_link(

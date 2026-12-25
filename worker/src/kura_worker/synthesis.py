@@ -87,6 +87,9 @@ class Synthesis(BaseModel):
     # Which writer produced it, e.g. "claude:haiku"; set by the code, never
     # asked of the model.
     provider: SkipJsonSchema[str | None] = None
+    # What the answer cost, when the provider says; set by the code as well.
+    input_tokens: SkipJsonSchema[int | None] = None
+    output_tokens: SkipJsonSchema[int | None] = None
 
     @field_validator("summary", mode="before")
     @classmethod
@@ -199,7 +202,8 @@ class OpenAICompatibleSynthesizer:
                 f"{self._model} answered HTTP {response.status_code}."
             )
         try:
-            content = response.json()["choices"][0]["message"]["content"]
+            body = response.json()
+            content = body["choices"][0]["message"]["content"]
             answer = json.loads(_strip_code_fence(content))
             synthesis = Synthesis.model_validate(answer)
         except (ValueError, KeyError, IndexError, TypeError) as error:
@@ -208,8 +212,13 @@ class OpenAICompatibleSynthesizer:
                 f"{self._model} gave an answer that does not fit: "
                 f"{type(error).__name__}."
             ) from error
+        usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
         return synthesis.model_copy(
-            update={"provider": f"openai-compatible:{self._model}"}
+            update={
+                "provider": f"openai-compatible:{self._model}",
+                "input_tokens": _count(usage.get("prompt_tokens")),
+                "output_tokens": _count(usage.get("completion_tokens")),
+            }
         )
 
     def close(self) -> None:
@@ -249,8 +258,23 @@ class AgentSdkSynthesizer:
                 },
             )
             result, error = asyncio.run(self._run(prompt, options))
+        usage = (result.usage if result is not None else None) or {}
+        sent = [
+            _count(usage.get(key))
+            for key in (
+                "input_tokens",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+            )
+        ]
         return _read(result, error).model_copy(
-            update={"provider": f"claude:{self._model}"}
+            update={
+                "provider": f"claude:{self._model}",
+                "input_tokens": sum(n for n in sent if n is not None)
+                if any(n is not None for n in sent)
+                else None,
+                "output_tokens": _count(usage.get("output_tokens")),
+            }
         )
 
     async def _run(
@@ -302,10 +326,36 @@ def build_prompt(url: str, extraction: Extraction, max_content_chars: int) -> st
     ):
         if value:
             details.append(f"{label}: {_one_line(str(value))}")
-    content = (extraction.content_md or "(no text was extracted)")[:max_content_chars]
+    text = clean_for_prompt(extraction.content_md or "")
+    content = (text or "(no text was extracted)")[:max_content_chars]
     # The content must not be able to close the fence early.
     content = re.sub(r"</(content\s*)>", r"<\\/\1>", content, flags=re.IGNORECASE)
     return "\n".join(details) + f"\n\n<content>\n{content}\n</content>\n"
+
+
+_TIMESTAMP = re.compile(r"^\[\d{1,2}:\d{2}(?::\d{2})?\]\s*")
+_SOUND_CUE = re.compile(r"^\[[^\]\n]{1,30}\]$")
+
+
+def clean_for_prompt(text: str) -> str:
+    """Drops what costs tokens and says nothing: caption timestamps, sound cues
+    such as [Música] and a paragraph that repeats the one before it."""
+    kept: list[str] = []
+    for paragraph in text.split("\n\n"):
+        line = _TIMESTAMP.sub("", paragraph.strip())
+        if not line or _SOUND_CUE.match(line) or (kept and kept[-1] == line):
+            continue
+        kept.append(line)
+    return "\n\n".join(kept)
+
+
+def _count(value: Any) -> int | None:
+    """A token count from a provider, or None when it gave none we can trust."""
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        else None
+    )
 
 
 def _strip_code_fence(text: str) -> str:

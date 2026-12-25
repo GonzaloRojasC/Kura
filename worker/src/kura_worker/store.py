@@ -122,6 +122,16 @@ create table if not exists space_tombstones (
 );
 create index if not exists space_tombstones_rev_idx on space_tombstones (rev);
 
+create table if not exists token_log (
+  id integer primary key,
+  at text not null,
+  kind text not null,
+  item_id text,
+  provider text,
+  input_tokens integer,
+  output_tokens integer
+);
+
 create table if not exists meta (key text primary key, value text not null);
 insert or ignore into meta (key, value) values ('rev', '0');
 
@@ -294,7 +304,9 @@ class Store:
                 changes.append((item["id"], canonical))
         if changes and str(path) != ":memory:":
             stamp = self.clock().strftime("%Y%m%d-%H%M%S")
-            backup = sqlite3.connect(f"{path}.before-canonical-v{CANONICAL_VERSION}-{stamp}")
+            backup = sqlite3.connect(
+                f"{path}.before-canonical-v{CANONICAL_VERSION}-{stamp}"
+            )
             with self._lock:
                 self._conn.backup(backup)
             backup.close()
@@ -321,7 +333,9 @@ class Store:
                     (canonical, self.now(), self.next_rev(conn), item_id),
                 )
             if changes:
-                log.info("Applied the canonical URL rules to %s saved links", len(changes))
+                log.info(
+                    "Applied the canonical URL rules to %s saved links", len(changes)
+                )
             conn.execute(
                 "insert or replace into meta (key, value) values ('canonical_version', ?)",
                 (CANONICAL_VERSION,),
@@ -369,6 +383,44 @@ class Store:
             " returning cast(value as integer)"
         ).fetchone()
         return row[0]
+
+    def log_tokens(
+        self,
+        conn: sqlite3.Connection,
+        kind: str,
+        *,
+        item_id: str | None = None,
+        provider: str | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+    ) -> None:
+        """Records one model call (a summary or an agent answer) and what it cost."""
+        conn.execute(
+            "insert into token_log (at, kind, item_id, provider, input_tokens, output_tokens)"
+            " values (?, ?, ?, ?, ?, ?)",
+            (self.now(), kind, item_id, provider, input_tokens, output_tokens),
+        )
+
+    def token_usage(self) -> dict[str, dict[str, int]]:
+        """Calls and tokens per kind; calls with no reported count add zero tokens."""
+        with self.read() as conn:
+            rows = conn.execute(
+                "select kind, count(*), coalesce(sum(input_tokens), 0),"
+                " coalesce(sum(output_tokens), 0) from token_log group by kind"
+            ).fetchall()
+        return {
+            kind: {"calls": calls, "input_tokens": sent, "output_tokens": received}
+            for kind, calls, sent, received in rows
+        }
+
+    def token_log(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self.read() as conn:
+            rows = conn.execute(
+                "select at, kind, item_id, provider, input_tokens, output_tokens"
+                " from token_log order by id desc limit ?",
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     @staticmethod
     def reindex(conn: sqlite3.Connection, item_id: str) -> None:

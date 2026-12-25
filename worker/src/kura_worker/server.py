@@ -300,6 +300,10 @@ def create_app(
 
         return guarded
 
+    async def token_usage(request: Request) -> Response:
+        totals = await run_in_threadpool(store.token_usage)
+        return JSONResponse({"usage": totals})
+
     async def pairing_info(request: Request) -> Response:
         addresses = await run_in_threadpool(lan_addresses)
         return JSONResponse(
@@ -596,7 +600,9 @@ def create_app(
         try:
             result = await run_in_threadpool(import_vault, store, thumbs, bytes(raw))
         except VaultError as failure:
-            return JSONResponse({"error": "invalid_vault", "message": str(failure)}, status_code=400)
+            return JSONResponse(
+                {"error": "invalid_vault", "message": str(failure)}, status_code=400
+            )
         return JSONResponse(result)
 
     routes = [
@@ -604,6 +610,7 @@ def create_app(
         Route("/api/vault/export", loopback_only(vault_export), methods=["POST"]),
         Route("/api/vault/import", loopback_only(vault_import), methods=["POST"]),
         Route("/api/thumbs/{id}", get_thumb, methods=["GET"]),
+        Route("/api/usage", loopback_only(token_usage), methods=["GET"]),
         Route("/api/pairing/info", loopback_only(pairing_info), methods=["GET"]),
         Route("/api/pairing", loopback_only(create_pairing), methods=["POST"]),
         Route("/api/pair", pair, methods=["POST"]),
