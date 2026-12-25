@@ -298,20 +298,22 @@ export function Library() {
       const phone = isPhoneLayout();
       const timeline = gsap.timeline({ defaults: { ease: "power3.out" } });
       timeline.from(".k-sub, .k-search, .k-space-actions", { opacity: 0, y: 10, duration: 0.4, stagger: 0.05 }, 0.1);
-      timeline.from(".k-stat", { opacity: 0, y: 28, scale: 0.96, duration: 0.6, stagger: 0.08 }, 0.05);
+      timeline.from(".k-stat", phone ? { opacity: 0, y: 16, duration: 0.4, stagger: 0.06 } : { opacity: 0, y: 28, scale: 0.96, duration: 0.6, stagger: 0.08 }, 0.05);
       timeline.from(".k-filters > *, .k-scroller > *", { opacity: 0, x: phone ? 16 * (direction || 1) : 0, y: phone ? 0 : 8, duration: 0.35, stagger: 0.02 }, 0.15);
       timeline.from(
-        gsap.utils.toArray<HTMLElement>(".k-tile").slice(0, 24),
-        {
-          opacity: 0,
-          x: phone ? 48 * direction : 0,
-          y: phone && direction ? 0 : 36,
-          scale: 0.92,
-          filter: "blur(8px)",
-          duration: 0.6,
-          clearProps: "filter,transform",
-          stagger: { each: 0.035, grid: "auto", from: "start" },
-        },
+        // The phone animates only what fits on screen, with transforms only (no blur filter).
+        gsap.utils.toArray<HTMLElement>(".k-tile").slice(0, phone ? 6 : 24),
+        phone
+          ? { opacity: 0, x: 32 * direction, y: direction ? 0 : 20, duration: 0.4, ease: "power2.out", clearProps: "transform", stagger: 0.04 }
+          : {
+              opacity: 0,
+              y: 36,
+              scale: 0.92,
+              filter: "blur(8px)",
+              duration: 0.6,
+              clearProps: "filter,transform",
+              stagger: { each: 0.035, grid: "auto", from: "start" },
+            },
         0.12,
       );
     },

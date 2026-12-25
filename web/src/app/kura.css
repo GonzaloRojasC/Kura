@@ -26,15 +26,15 @@
 
 /* ---------- Backdrop ---------- */
 .k-blobs { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-.k-blob { position: absolute; border-radius: 50%; filter: blur(110px); will-change: transform; }
-.k-blob.b1 { width: 52vw; height: 52vw; left: -10vw; top: -18vw; background: #ff5500; opacity: 0.22; }
-.k-blob.b2 { width: 40vw; height: 40vw; right: -8vw; top: 10vh; background: #ffb37a; opacity: 0.1; }
-.k-blob.b3 { width: 46vw; height: 46vw; left: 30vw; bottom: -24vw; background: #7a2a12; opacity: 0.38; }
+/* Soft edges come from radial gradients, not filter: blur, so drifting costs only a GPU transform. */
+.k-blob { position: absolute; border-radius: 50%; will-change: transform; transform: translateZ(0); }
+.k-blob.b1 { width: 72vw; height: 72vw; left: -20vw; top: -28vw; background: radial-gradient(closest-side, rgba(255, 85, 0, 0.26), rgba(255, 85, 0, 0.1) 55%, transparent); }
+.k-blob.b2 { width: 58vw; height: 58vw; right: -17vw; top: 0; background: radial-gradient(closest-side, rgba(255, 179, 122, 0.12), rgba(255, 179, 122, 0.04) 55%, transparent); }
+.k-blob.b3 { width: 66vw; height: 66vw; left: 20vw; bottom: -34vw; background: radial-gradient(closest-side, rgba(122, 42, 18, 0.5), rgba(122, 42, 18, 0.18) 55%, transparent); }
 @media (max-width: 767px), (hover: none) and (max-height: 600px) {
-  .k-blob { filter: blur(70px); }
-  .k-blob.b1 { width: 320px; height: 320px; left: -120px; top: -110px; opacity: 0.24; }
-  .k-blob.b2 { width: 260px; height: 260px; right: -110px; top: 300px; }
-  .k-blob.b3 { width: 340px; height: 340px; left: 40px; bottom: -170px; opacity: 0.4; }
+  .k-blob.b1 { width: 480px; height: 480px; left: -200px; top: -190px; }
+  .k-blob.b2 { width: 400px; height: 400px; right: -180px; top: 230px; }
+  .k-blob.b3 { width: 500px; height: 500px; left: -40px; bottom: -250px; }
 }
 
 .k-glass { background: var(--card); backdrop-filter: blur(30px); }
@@ -43,7 +43,7 @@
 
 /* ---------- Shell ---------- */
 .k-app { position: relative; z-index: 1; display: flex; gap: 12px; height: 100dvh; padding: 12px; }
-.k-main { flex: 1; min-width: 0; overflow-y: auto; border-radius: 22px; padding: 0 6px 110px; scrollbar-width: thin; }
+.k-main { flex: 1; min-width: 0; overflow-y: auto; border-radius: 22px; padding: 0 6px 110px; }
 @media (max-width: 767px), (hover: none) and (max-height: 600px) {
   /* Like the desktop title bar: the status bar shows the app background and the list scrolls below it. */
   .k-app { padding: var(--sat) 0 0; }
@@ -369,3 +369,18 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
 .k-menu.sheet .k-grab { display: block; width: 40px; height: 5px; border-radius: 3px; background: #333; margin: 10px auto 8px; }
 .k-menu.sheet .k-menu-item { height: 50px; font-size: 15px; padding: 0 12px; }
 .k-menu.sheet .k-menu-title { font-size: 13px; padding: 4px 12px 12px; }
+
+/* Scrollbars: a thin rounded thumb that brightens on hover and turns orange while dragging. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.1); border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.22); }
+::-webkit-scrollbar-thumb:active { background-color: rgba(255, 85, 0, 0.7); }
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* Phone: no live blur behind cards and bars; scrolling stays smooth on mid-range hardware. */
+@media (max-width: 767px), (hover: none) and (max-height: 600px) {
+  .k-glass, .k-tile, .k-tabbar, .k-toast, .k-search { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .k-tabbar { background: rgba(21, 21, 21, 0.97); }
+  .k-tile { contain: layout paint; }
+}
