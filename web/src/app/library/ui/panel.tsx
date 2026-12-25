@@ -1,0 +1,33 @@
+"use client";
+
+import { useRef, type ReactNode } from "react";
+
+import { ES } from "@/lib/i18n/es";
+
+import { Icon } from "./icons";
+import { gsap, isPhoneLayout, prefersReducedMotion, useGSAP } from "./motion";
+
+/** A modal panel: centered on desktop, a bottom sheet on the phone. */
+export function Panel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useGSAP(
+    () => {
+      if (prefersReducedMotion()) return;
+      gsap.from(".k-scrim", { opacity: 0, duration: 0.25 });
+      gsap.from(".k-panel", isPhoneLayout() ? { yPercent: 100, duration: 0.4, ease: "power3.out" } : { y: 16, opacity: 0, duration: 0.3, ease: "power3.out" });
+    },
+    { scope: ref },
+  );
+  return (
+    <div ref={ref} onKeyDown={(event) => event.key === "Escape" && onClose()}>
+      <div className="k-scrim" onClick={onClose} />
+      <div className="k-panel" role="dialog" aria-modal="true" aria-label={title}>
+        <h3>{title}</h3>
+        <button type="button" className="k-close" onClick={onClose} aria-label={ES.detail.close}>
+          <Icon name="close" />
+        </button>
+        {children}
+      </div>
+    </div>
+  );
+}

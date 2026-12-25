@@ -4,6 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import { toDataURL } from "qrcode";
 
 import { describeError, type HttpBackend, type PairedDevice } from "@/lib/data";
+import { ES } from "@/lib/i18n/es";
+import { relativeTime } from "@/lib/ui/time";
+
+import { Icon } from "./ui/icons";
 
 const DEVICES_POLL_MS = 3_000;
 
@@ -15,20 +19,7 @@ interface Offer {
 }
 
 /** Desktop only: pair a phone or tablet with a QR, and see or unpair paired devices. */
-export function Devices({ backend }: { backend: HttpBackend }) {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <div className="flex flex-col gap-2 text-sm">
-      <button type="button" className="self-end underline" onClick={() => setOpen((value) => !value)}>
-        {open ? "Close devices" : "Devices"}
-      </button>
-      {open && <DeviceList backend={backend} />}
-    </div>
-  );
-}
-
-function DeviceList({ backend }: { backend: HttpBackend }) {
+export function DeviceList({ backend }: { backend: HttpBackend }) {
   const [devices, setDevices] = useState<PairedDevice[]>([]);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -79,48 +70,50 @@ function DeviceList({ backend }: { backend: HttpBackend }) {
   };
 
   const left = offer ? Math.max(0, Math.ceil((offer.expiresAt - now) / 1_000)) : 0;
+  const clock = new Date(now);
 
   return (
-    <div className="flex flex-col gap-2 rounded border border-neutral-700 p-3">
-      <button type="button" onClick={() => void pair()} className="self-start rounded border border-neutral-600 px-3 py-2">
-        {offer ? "New code" : "Pair a device"}
+    <>
+      <button type="button" onClick={() => void pair()} className="k-btn primary" style={{ alignSelf: "flex-start" }}>
+        <Icon name="plus" className="size-[16px]" />
+        {offer ? ES.devices.newCode : ES.devices.pair}
       </button>
       {offer &&
         (left > 0 ? (
           <>
             {/* eslint-disable-next-line @next/next/no-img-element -- a data URL made here. */}
-            <img src={offer.image} alt="Pairing QR code" width={256} height={256} />
-            <p>
-              Scan it with Kura on your phone, on the same Wi-Fi. Expires in {Math.floor(left / 60)}:
-              {String(left % 60).padStart(2, "0")}.
-            </p>
+            <img src={offer.image} alt={ES.devices.qrAlt} width={256} height={256} style={{ borderRadius: 16, alignSelf: "center" }} />
+            <p className="k-foot">{ES.devices.scanHint(`${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`)}</p>
           </>
         ) : (
-          <p>The code expired. Generate a new one.</p>
+          <p className="k-foot">{ES.devices.expired}</p>
         ))}
       {error && (
-        <p role="alert" className="text-red-400">
+        <p role="alert" className="k-alert">
           {error}
         </p>
       )}
       {devices.length === 0 ? (
-        <p className="text-neutral-400">No paired devices.</p>
+        <p className="k-foot">{ES.devices.none}</p>
       ) : (
-        <ul>
+        <ul style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {devices.map((device) => (
-            <li key={device.id} className="flex flex-wrap items-center gap-2 py-1">
-              <span>{device.name}</span>
-              <span className="text-neutral-400">
-                Paired {new Date(device.created_at).toLocaleString()} · Last seen{" "}
-                {device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : "never"}
+            <li key={device.id} className="k-glass" style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", borderRadius: 14 }}>
+              <Icon name="devices" />
+              <span style={{ minWidth: 0 }}>
+                <span style={{ display: "block", fontWeight: 500 }}>{device.name}</span>
+                <span className="k-row" style={{ justifyContent: "flex-start" }}>
+                  {ES.devices.paired(relativeTime(device.created_at, clock))} ·{" "}
+                  {ES.devices.lastSeen(device.last_seen_at ? relativeTime(device.last_seen_at, clock) : null)}
+                </span>
               </span>
-              <button type="button" className="ml-auto underline" onClick={() => void unpair(device.id)}>
-                Unpair
+              <button type="button" className="k-btn ghost small danger" style={{ marginLeft: "auto" }} onClick={() => void unpair(device.id)}>
+                {ES.devices.unpair}
               </button>
             </li>
           ))}
         </ul>
       )}
-    </div>
+    </>
   );
 }

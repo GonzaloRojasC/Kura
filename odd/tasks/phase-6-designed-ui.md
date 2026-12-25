@@ -27,8 +27,8 @@ Branch: `main` (trunk-based, push after each verified commit). Delivery: work-un
 |---|---|---|---|---|
 | T1 | S1, S3 | inline | done | RED (module missing) then GREEN 10 tests |
 | T2 | S2, S4 | inline | done | 208 tests pass, lint and tsc clean |
-| T3 | S1, S3, S4, S6 | inline | pending | |
-| T4 | S1, S5, S6 | inline | pending | |
+| T3 | S1, S3, S4, S6 | inline | done | browser check 1440x900: sidebar, overview, filters, bento, detail, create menu |
+| T4 | S1, S5, S6 | inline | done | browser check 375x812: tab bar, pills, sheet; device test in T5 |
 | T5 | S1–S6 | inline | pending | |
 
 - T1 — Pure UI helpers with tests: source kind and tile shape from the URL, relative time in Spanish, cover tone and initial from the domain, frequent tags, time window filter.
@@ -43,3 +43,4 @@ Route evidence: no Writer trigger reason. The units share the same components (t
 
 - L1 (2026-12-25, user): "por ahora si, ahora continuemos con lo que tengamos" (after approving the prototypes; phase 6 starts implementation).
 - L2 (2026-12-25): the design came out of a long prototype iteration; S1 collects the user's verbatim corrections. The user retired the local design skill ("No uses la skill mejor a partir de ahora poque te limita"); it is archived and not used.
+- L3 (2026-12-25): T3 and T4 landed in one commit: desktop and phone share the same components and one stylesheet, so splitting them would leave a half-styled app in between. The phone tab bar uses Espacios instead of Dispositivos (pairing lives in Ajustes on the phone). Processing tiles show "Procesando…" instead of fake step names, since the PC does not report steps. 208 tests, lint, tsc and build pass.

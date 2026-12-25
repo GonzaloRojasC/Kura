@@ -1,0 +1,97 @@
+"use client";
+
+import type { ReactNode } from "react";
+
+import type { PcStatus, SpaceList } from "@/lib/data";
+import { ES } from "@/lib/i18n/es";
+import { relativeTime } from "@/lib/ui/time";
+
+import { Icon, Mark } from "./icons";
+import { gsap, prefersReducedMotion } from "./motion";
+
+const COLLAPSED = 68;
+const EXPANDED = 248;
+
+interface SidebarProps {
+  spaces: SpaceList | null;
+  view: string;
+  onView: (view: string) => void;
+  status: PcStatus;
+  now: Date;
+  /** Shown on the desktop app only, where devices are paired. */
+  onDevices: (() => void) | null;
+}
+
+/** Desktop navigation: icons only, expands on hover. */
+export function Sidebar({ spaces, view, onView, status, now, onDevices }: SidebarProps) {
+  const toggle = (side: HTMLElement, open: boolean) => {
+    const duration = prefersReducedMotion() ? 0 : 0.3;
+    gsap.to(side, { width: open ? EXPANDED : COLLAPSED, duration, ease: "power3.out", overwrite: true });
+    gsap.to(side.querySelectorAll(".k-fade"), { opacity: open ? 1 : 0, duration: duration * 0.8, delay: open ? duration * 0.3 : 0, overwrite: true });
+  };
+
+  const nav = (id: string, label: string, icon: ReactNode, count: number | undefined, strong = false) => (
+    <button
+      key={id}
+      type="button"
+      className="k-nav"
+      aria-current={view === id ? "page" : undefined}
+      onClick={() => onView(id)}
+      title={label}
+    >
+      {icon}
+      <span className="k-fade">{label}</span>
+      {count !== undefined && <span className={`k-count k-fade${strong && count > 0 ? " strong" : ""}`}>{count}</span>}
+    </button>
+  );
+
+  const statusLabel =
+    status.state === "busy"
+      ? ES.pc.busy
+      : status.state === "online"
+        ? ES.pc.online
+        : status.lastSeen
+          ? ES.pc.offlineSince(relativeTime(status.lastSeen.toISOString(), now))
+          : ES.pc.offline;
+
+  return (
+    <aside
+      className="k-side k-glass"
+      onMouseEnter={(event) => toggle(event.currentTarget, true)}
+      onMouseLeave={(event) => toggle(event.currentTarget, false)}
+      onFocus={(event) => toggle(event.currentTarget, true)}
+      onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && toggle(event.currentTarget, false)}
+    >
+      <div className="k-brand">
+        <Mark size={24} />
+        <span className="k-wordmark k-fade">{ES.appName}</span>
+      </div>
+      <div className="k-section k-label k-fade">{ES.nav.library}</div>
+      {nav("all", ES.nav.all, <Icon name="all" />, spaces?.all_count)}
+      {nav("inbox", ES.nav.inbox, <Icon name="inbox" />, spaces?.inbox_count, true)}
+      {(spaces?.spaces.length ?? 0) > 0 && <div className="k-section k-label k-fade">{ES.nav.spacesSection}</div>}
+      {spaces?.spaces.map((space) =>
+        nav(
+          space.id,
+          space.name,
+          <span className="k-dot">
+            <i />
+          </span>,
+          space.item_count,
+        ),
+      )}
+      <div className="k-side-bottom">
+        {onDevices && (
+          <button type="button" className="k-nav" onClick={onDevices} title={ES.nav.devices}>
+            <Icon name="devices" />
+            <span className="k-fade">{ES.nav.devices}</span>
+          </button>
+        )}
+        <div className={`k-status${status.state === "busy" ? " busy" : status.state === "online" ? " on" : ""}`} title={statusLabel}>
+          <i />
+          <span className="k-fade">{statusLabel}</span>
+        </div>
+      </div>
+    </aside>
+  );
+}

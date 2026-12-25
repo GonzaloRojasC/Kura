@@ -1,0 +1,136 @@
+"use client";
+
+import { useRef, type CSSProperties } from "react";
+
+import type { Item } from "@/lib/data";
+import { ES } from "@/lib/i18n/es";
+import { coverTone, hostOf, siteInitial } from "@/lib/ui/cover";
+import { tileShape } from "@/lib/ui/tile";
+import { relativeTime } from "@/lib/ui/time";
+
+import { SourceIcon } from "./icons";
+import { gsap, prefersReducedMotion, useGSAP } from "./motion";
+
+const SOCIAL = new Set(["youtube", "tiktok", "instagram", "facebook", "x", "linkedin", "pinterest"]);
+
+interface TileProps {
+  item: Item;
+  now: Date;
+  /** True on the phone for links captured there and not synced yet. */
+  waiting: boolean;
+  onOpen: (item: Item) => void;
+}
+
+/** One link in the bento grid; its shape comes from the URL alone. */
+export function Tile({ item, now, waiting, onOpen }: TileProps) {
+  const shape = tileShape(item);
+  const title = item.title || hostOf(item.url) || item.url;
+  const open = () => onOpen(item);
+
+  if (item.status === "processing") return <LoadingTile shape={shape} item={item} onOpen={open} />;
+
+  const badge = waiting ? (
+    <span className="k-badge">
+      <i />
+      {ES.tile.waiting}
+    </span>
+  ) : item.status === "pending" ? (
+    <span className="k-badge">
+      <i />
+      {ES.tile.queued}
+    </span>
+  ) : item.status === "failed" ? (
+    <span className="k-badge failed">
+      <i />
+      {ES.tile.failed}
+    </span>
+  ) : null;
+
+  const details = (
+    <>
+      <div className="k-row">
+        <span>{item.author ?? hostOf(item.url)}</span>
+        <span>{relativeTime(item.created_at, now)}</span>
+      </div>
+      {item.tags.length > 0 && (
+        <div className="k-tags">
+          {item.tags.slice(0, 3).map((tag) => (
+            <span key={tag}>#{tag}</span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+
+  if (!item.thumbnail_url || shape === "article") {
+    const tone = coverTone(hostOf(item.url));
+    const style = { "--c1": tone.base, "--c2": tone.accent } as CSSProperties;
+    return (
+      <button
+        type="button"
+        className={`k-tile cover ${shape}${badge ? " has-badge" : ""}`}
+        style={style}
+        onClick={open}
+        aria-label={title}
+      >
+        <span className="k-src">
+          <SourceIcon source={item.source} />
+        </span>
+        <span className="k-initial" aria-hidden="true">
+          {SOCIAL.has(item.source) ? <SourceIcon source={item.source} className="" /> : siteInitial(item.url)}
+        </span>
+        <span className="k-host">{hostOf(item.url)}</span>
+        <span className="k-headline">{title}</span>
+        <span className="k-more">{details}</span>
+        {badge}
+      </button>
+    );
+  }
+
+  return (
+    <button type="button" className={`k-tile ${shape}`} onClick={open} aria-label={title}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- remote thumbnails in a static export. */}
+      <img className="k-thumb" src={item.thumbnail_url} alt="" loading="lazy" referrerPolicy="no-referrer" />
+      <span className="k-src">
+        <SourceIcon source={item.source} />
+      </span>
+      {badge}
+      <span className="k-info">
+        <h4>{title}</h4>
+        {details}
+      </span>
+    </button>
+  );
+}
+
+/** A link the PC is processing: a dark card at its final size with a warm glow that breathes. */
+function LoadingTile({ shape, item, onOpen }: { shape: string; item: Item; onOpen: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useGSAP(
+    () => {
+      if (prefersReducedMotion()) return;
+      gsap.to(".g1", { xPercent: 30, yPercent: -20, scale: 1.2, duration: 3.2, ease: "sine.inOut", yoyo: true, repeat: -1 });
+      gsap.to(".g2", { xPercent: -25, yPercent: 25, scale: 0.85, duration: 4, ease: "sine.inOut", yoyo: true, repeat: -1 });
+      gsap.fromTo(".k-shimmer", { backgroundPosition: "100% 0" }, { backgroundPosition: "-100% 0", duration: 2.2, ease: "none", repeat: -1 });
+      gsap.to(".k-pulse i", { backgroundColor: "#ff5500", duration: 0.5, stagger: 0.25, yoyo: true, repeat: -1 });
+    },
+    { scope: ref },
+  );
+  return (
+    <button ref={ref} type="button" className={`k-tile loading ${shape}`} onClick={onOpen} aria-label={item.title ?? item.url} aria-busy="true">
+      <span className="k-glow g1" />
+      <span className="k-glow g2" />
+      <span className="k-src">
+        <SourceIcon source={item.source} />
+      </span>
+      <span className="k-loading-foot">
+        <span className="k-shimmer">{ES.tile.processing}</span>
+        <span className="k-pulse" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+      </span>
+    </button>
+  );
+}

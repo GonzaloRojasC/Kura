@@ -1,0 +1,144 @@
+"use client";
+
+import { useRef } from "react";
+
+import type { Item, Space } from "@/lib/data";
+import { ES } from "@/lib/i18n/es";
+import { hostOf } from "@/lib/ui/cover";
+import { relativeTime } from "@/lib/ui/time";
+
+import { Icon } from "./icons";
+import { gsap, isPhoneLayout, prefersReducedMotion, useGSAP } from "./motion";
+
+interface DetailProps {
+  item: Item;
+  spaces: Space[];
+  busy: boolean;
+  waiting: boolean;
+  now: Date;
+  onClose: () => void;
+  onSpaces: (id: string, spaceIds: string[]) => void;
+  onRetry: (id: string) => void;
+  onDelete: (id: string) => void;
+}
+
+/** Everything about one link: side panel on desktop, bottom sheet on the phone. */
+export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, onRetry, onDelete }: DetailProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  useGSAP(
+    () => {
+      if (prefersReducedMotion()) return;
+      gsap.from(".k-scrim", { opacity: 0, duration: 0.25 });
+      gsap.from(".k-detail", isPhoneLayout() ? { yPercent: 100, duration: 0.4, ease: "power3.out" } : { x: 40, opacity: 0, duration: 0.3, ease: "power3.out" });
+    },
+    { scope: ref },
+  );
+
+  const title = item.title || hostOf(item.url) || item.url;
+  const toggle = (id: string) =>
+    onSpaces(item.id, item.space_ids.includes(id) ? item.space_ids.filter((other) => other !== id) : [...item.space_ids, id]);
+  const remove = () => {
+    if (window.confirm(ES.detail.confirmDelete(title))) onDelete(item.id);
+  };
+
+  return (
+    <div ref={ref} onKeyDown={(event) => event.key === "Escape" && onClose()}>
+      <div className="k-scrim" onClick={onClose} />
+      <div className="k-detail" role="dialog" aria-modal="true" aria-label={title}>
+        <span className="k-grab" aria-hidden="true" />
+        <button type="button" className="k-close" onClick={onClose} aria-label={ES.detail.close} autoFocus>
+          <Icon name="close" />
+        </button>
+        <div className="k-detail-body">
+          {item.thumbnail_url && (
+            <div className="k-media">
+              {/* eslint-disable-next-line @next/next/no-img-element -- remote thumbnails in a static export. */}
+              <img src={item.thumbnail_url} alt="" referrerPolicy="no-referrer" />
+            </div>
+          )}
+          <div>
+            <h2>{title}</h2>
+            <div className="k-row">
+              <span>{item.author ?? hostOf(item.url)}</span>
+              <span>{relativeTime(item.created_at, now)}</span>
+            </div>
+          </div>
+
+          {waiting ? (
+            <p className="k-note">{ES.detail.waitingNote}</p>
+          ) : item.status === "failed" ? (
+            <p className="k-note error">{item.last_error ?? ES.detail.failedNote}</p>
+          ) : item.status !== "done" ? (
+            <p className="k-note">{item.status === "processing" ? ES.tile.processing : ES.detail.queuedNote}</p>
+          ) : null}
+
+          {item.summary && (
+            <section>
+              <h5>{ES.detail.summary}</h5>
+              <p>{item.summary}</p>
+            </section>
+          )}
+          {item.key_points.length > 0 && (
+            <section>
+              <h5>{ES.detail.keyPoints}</h5>
+              <ul className="k-points">
+                {item.key_points.map((point) => (
+                  <li key={point}>{point}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <section>
+            <h5>{ES.detail.spaces}</h5>
+            {spaces.length === 0 ? (
+              <p className="k-foot">{ES.detail.noSpaces}</p>
+            ) : (
+              <div className="k-chips">
+                {spaces.map((space) => {
+                  const on = item.space_ids.includes(space.id);
+                  return (
+                    <button key={space.id} type="button" className="k-chip" aria-pressed={on} disabled={busy} onClick={() => toggle(space.id)}>
+                      {on && <Icon name="check" className="size-[14px]" />}
+                      {space.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {item.tags.length > 0 && (
+            <section>
+              <h5>{ES.detail.tags}</h5>
+              <div className="k-chips">
+                {item.tags.map((tag) => (
+                  <span key={tag} className="k-chip">
+                    #{tag}
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <div className="k-actions">
+            <a className="k-btn primary" href={item.url} target="_blank" rel="noreferrer noopener">
+              <Icon name="link" className="size-[16px]" />
+              {ES.detail.open}
+            </a>
+            {item.status === "failed" && (
+              <button type="button" className="k-btn" disabled={busy} onClick={() => onRetry(item.id)}>
+                <Icon name="retry" className="size-[16px]" />
+                {ES.detail.retry}
+              </button>
+            )}
+            <button type="button" className="k-btn ghost danger" disabled={busy} onClick={remove}>
+              <Icon name="trash" className="size-[16px]" />
+              {busy ? ES.detail.working : ES.detail.delete}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
