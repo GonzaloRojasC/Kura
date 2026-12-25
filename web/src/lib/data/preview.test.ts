@@ -39,14 +39,16 @@ describe("parsePreview", () => {
   });
 });
 
-describe("only the head, in linear time", () => {
+describe("a bounded read, in linear time", () => {
   const tag = (title: string) => `<meta property="og:title" content="${title}">`;
 
-  it("ignores what follows </head> or the first 64 KiB", () => {
-    const after = `<head></HEAD>${tag("Body")}`;
-    const far = `${" ".repeat(64 * 1024)}${tag("Far")}`;
-    for (const html of [after, far]) expect(parsePreview(html, "https://x.test/")).toEqual(EMPTY);
+  it("reads tags anywhere in the first 512 KiB, the first one winning", () => {
+    const late = `<head><script>var s="</head>"</script><style>${"a".repeat(70_000)}</style>${tag("T")}</head>`;
+    expect(parsePreview(late, "https://x.test/").title).toBe("T");
     expect(parsePreview(`<head>${tag("Head")}</head>${tag("Body")}`, "https://x.test/").title).toBe("Head");
+    expect(parsePreview(`<body>${tag("Body")}</body>`, "https://x.test/").title).toBe("Body");
+    const far = `${" ".repeat(512 * 1024)}${tag("Far")}`;
+    expect(parsePreview(far, "https://x.test/")).toEqual(EMPTY);
   });
 
   it("reads loosely written tags", () => {
@@ -62,7 +64,7 @@ describe("only the head, in linear time", () => {
     ["ampersands in a value", `<meta property="og:title" content="${"&a".repeat(30_000)}">`],
   ])("stays fast with %s", (_name, html) => {
     const started = performance.now();
-    parsePreview(html.slice(0, 64 * 1024), "https://x.test/");
+    parsePreview(html.repeat(8).slice(0, 512 * 1024), "https://x.test/");
     expect(performance.now() - started).toBeLessThan(200);
   });
 });

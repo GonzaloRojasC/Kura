@@ -1,7 +1,8 @@
 /**
  * A light preview of a shared link, read on the phone without AI: Open Graph or
  * Twitter card tags, and oEmbed for YouTube. Anything hidden or failing stays
- * empty. The page is untrusted, so only its head is read, in linear time.
+ * empty. The page is untrusted, so only its first 512 KiB are read, in linear
+ * time; the first value of each tag wins, so head tags beat body ones.
  */
 
 import type { FetchLike } from "./http-backend";
@@ -14,7 +15,7 @@ export interface LinkPreview {
 }
 
 export const PREVIEW_TIMEOUT_MS = 5_000;
-const MAX_HEAD_CHARS = 64 * 1024;
+const MAX_HTML_CHARS = 512 * 1024;
 const MAX_TITLE = 500;
 const MAX_AUTHOR = 200;
 const MAX_URL = 2000;
@@ -48,7 +49,7 @@ async function read(url: string, fetchImpl: FetchLike): Promise<LinkPreview> {
 
 export function parsePreview(html: string, pageUrl: string): LinkPreview {
   const tags = new Map<string, string>();
-  for (const attributes of metaTags(head(html))) {
+  for (const attributes of metaTags(html.slice(0, MAX_HTML_CHARS))) {
     const key = (attributes.property ?? attributes.name)?.toLowerCase();
     const content = decode(attributes.content ?? "").trim();
     if (key && content && !tags.has(key)) tags.set(key, content);
@@ -62,12 +63,6 @@ export function parsePreview(html: string, pageUrl: string): LinkPreview {
     author: clip(author, MAX_AUTHOR),
     thumbnail_url: webUrl(tags.get("og:image") ?? tags.get("twitter:image"), pageUrl),
   };
-}
-
-function head(html: string): string {
-  const start = html.slice(0, MAX_HEAD_CHARS);
-  const end = start.search(/<\/head>/i);
-  return end < 0 ? start : start.slice(0, end);
 }
 
 /**
