@@ -36,8 +36,9 @@ From `odd/tasks/roadmap-phases-4-9.md` S1–S7 (user's words quoted there):
 | T1 | S1, S2, S3, S4, S5 (server side), S6 (server side) | delegated, parallel with T2 (disjoint: `worker/`) | done; verifier PASS; RDD approved | 315386a, 67152ef |
 | T2 | S1, S2, S3, S5, S6 (clients) | delegated, parallel with T1 (disjoint: `web/`, `mobile/`) | done (runtime on device pending) | 1f50179 |
 | T3 | S7 | inline (desktop config) | done (generated installer.nsi includes the hook; RDD medium, under_budget) | 3f43390 |
-| T4 | S4 docs, all | inline: READMEs, device check on the phone | pending | |
-| T5 | S8 + review advisories | delegated (context backstop), worker + web | pending | |
+| T4 | S4 docs, all | inline: READMEs, device check on the phone | docs done; device check pending | 8699796 |
+| T5 | S8 + review advisories | delegated (context backstop), worker + web | done; verifier blockers B1–B3 fixed and rechecked PASS; RDD approved | f76b198, 4789d87 |
+| T6 | review advisories R1-001 (QR code sent to an unverified address), R1-002 (preview regex backtracking) | delegated | pending | |
 
 Route evidence: T1 and T2 are independent units of several hundred lines with disjoint surfaces, launched together against the contract above; the parent context is past the long-session backstop. Risk: item 2 (auth, tokens, pairing, LAN exposure) → independent verifier after T1/T2, RDD assess per commit.
 
@@ -49,3 +50,4 @@ Route evidence: T1 and T2 are independent units of several hundred lines with di
 - L4 (2026-12-25): T1 336 passed; independent verifier PASS on S1–S6 server side, no blockers; notes fixed in 67152ef (lone surrogate / deep nesting → 400, `/api/pair` body capped at 4096 → 413, wrong tokens no longer take the write lock); 341 passed. RDD review (risk, resilience, reliability) approved and acknowledged; advisories: legacy token not rotated by replacing the file, no warning for a leftover `KURA_SYNC_HOST`, plain HTTP on the LAN, `token` prints a revoked legacy token silently, preview fields not checked with `is_text`, unpaginated first full-text sync, `last_seen_at` write failure turns a valid request into a 500.
 - L5 (2026-12-25): T2 128 web tests, lint, tsc, build, `npm run sync`, `assembleDebug` OK. mDNS via `@devioarts/capacitor-mdns@0.2.0` (peer core ^8). Writer flagged that discovery + plain HTTP lets a spoofer get the token → S8/T5.
 - L6 (2026-12-25): T5 writer: `nonce:pc_id` alone can be relayed by an impostor to the real PC's `/api/hello`. Contract amended to bind the proof to the dialed address (`nonce:pc_id:host:port`). ARP spoofing on plain HTTP stays out of scope (trusted Wi-Fi).
+- L7 (2026-12-25): verifier on 1f50179+f76b198: B1 cached proof reused after the address moved, B2 stale prefilled form skipped hello, B3 surrogate-clipped preview made the phone drop the capture. Fixed in 4789d87 (hello before every token use, `addressEdited` flag, code-point clipping, rejected captures kept or resent without preview, legacy device tracked by id); recheck PASS; worker 373, web 154. RDD (risk, reliability) approved and acknowledged; advisories R1-001 (the QR code is posted to each QR address before any identity check), R1-002 (preview regexes can backtrack on hostile HTML), R3-001..R3-005 minor. APK and installer built.
