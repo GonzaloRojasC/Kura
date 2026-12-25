@@ -29,6 +29,7 @@ import { SyncBar } from "./sync-bar";
 import { Backdrop } from "./ui/backdrop";
 import { CreateForm, CreateMenu } from "./ui/create-menu";
 import { Detail } from "./ui/detail";
+import { ItemMenu, type MenuAt } from "./ui/item-menu";
 import { TitleBar, useDesktopShell } from "./ui/title-bar";
 import { Filters } from "./ui/filters";
 import { Icon, Mark } from "./ui/icons";
@@ -319,8 +320,10 @@ export function Library() {
 
   // Filtering inside a view: tiles that stay glide to their new place, new ones grow in.
   const flipState = useRef<Flip.FlipState | null>(null);
+  const flipping = useRef<gsap.core.Timeline | null>(null);
   /** Called from the filter handlers, before the state changes, to remember where each tile was. */
   const rememberTiles = () => {
+    flipping.current?.progress(1).kill();
     // Filtering from far down the list: jump back to the filters first, so the cards above
     // never get cut while the page shrinks under the reflowing tiles.
     const scroller = main.current;
@@ -336,15 +339,23 @@ export function Library() {
     const state = flipState.current;
     flipState.current = null;
     if (!state) return;
-    Flip.from(state, {
+    flipping.current?.progress(1).kill();
+    // Tiles stay in the grid (no absolute positioning): an interrupted reflow can never leave
+    // them floating over the cards above.
+    flipping.current = Flip.from(state, {
       targets: tiles(),
-      duration: 0.6,
+      duration: 0.55,
       ease: "power3.inOut",
-      absolute: true,
       stagger: 0.012,
-      onEnter: (entering) => gsap.fromTo(entering, { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.45, delay: 0.2 }),
+      onEnter: (entering) => gsap.fromTo(entering, { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.45, delay: 0.15 }),
     });
   }, [source, tag, when]);
+  // Resizing the window mid-reflow: finish it at once so the grid lays out cleanly.
+  useEffect(() => {
+    const settle = () => flipping.current?.progress(1);
+    window.addEventListener("resize", settle);
+    return () => window.removeEventListener("resize", settle);
+  }, []);
   const filterSource = (next: string | null) => {
     rememberTiles();
     setSource(next);
@@ -359,6 +370,10 @@ export function Library() {
   };
 
   const openTile = (item: Item) => setOpenId(item.id);
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const openMenu = (item: Item, x: number, y: number) => setMenu({ id: item.id, x, y });
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const menuItem = menu ? list.items.find((item) => item.id === menu.id) : undefined;
 
   const emptyText = searching
     ? ES.empty.search
@@ -450,7 +465,7 @@ export function Library() {
             ) : (
               <div className="k-bento">
                 {visible.map((item) => (
-                  <Tile key={item.id} item={item} now={now} waiting={waiting(item)} onOpen={openTile} />
+                  <Tile key={item.id} item={item} now={now} waiting={waiting(item)} onOpen={openTile} onMenu={openMenu} />
                 ))}
               </div>
             )}
@@ -476,6 +491,20 @@ export function Library() {
           waiting={waiting(opened)}
           now={now}
           onClose={() => setOpenId(null)}
+          onSpaces={setItemSpaces}
+          onRetry={retry}
+          onDelete={remove}
+        />
+      )}
+
+      {menu && menuItem && (
+        <ItemMenu
+          item={menuItem}
+          at={menu}
+          spaces={known}
+          busy={busy.has(menuItem.id)}
+          onClose={closeMenu}
+          onDetails={() => setOpenId(menuItem.id)}
           onSpaces={setItemSpaces}
           onRetry={retry}
           onDelete={remove}

@@ -9,6 +9,7 @@ import { tileShape } from "@/lib/ui/tile";
 import { relativeTime } from "@/lib/ui/time";
 
 import { SourceIcon } from "./icons";
+import { usePress } from "./press";
 import { gsap, prefersReducedMotion, useGSAP } from "./motion";
 
 const SOCIAL = new Set(["youtube", "tiktok", "instagram", "facebook", "x", "linkedin", "pinterest"]);
@@ -18,15 +19,19 @@ interface TileProps {
   now: Date;
   /** True on the phone for links captured there and not synced yet. */
   waiting: boolean;
-  /** Touch screens: the details are showing after a first tap. */
   onOpen: (item: Item) => void;
+  /** Right click or long press: quick actions at the pointer. */
+  onMenu: (item: Item, x: number, y: number) => void;
 }
 
 /** One link in the bento grid; its shape comes from the URL alone. */
-export function Tile({ item, now, waiting, onOpen }: TileProps) {
+export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
   const shape = tileShape(item);
   const title = item.title || hostOf(item.url) || item.url;
-  const open = () => onOpen(item);
+  const press = usePress(
+    () => onOpen(item),
+    (x, y) => onMenu(item, x, y),
+  );
 
   if (item.status === "processing") return <LoadingTile shape={shape} item={item} onOpen={() => onOpen(item)} />;
 
@@ -72,7 +77,7 @@ export function Tile({ item, now, waiting, onOpen }: TileProps) {
         className={`k-tile cover ${shape}${badge ? " has-badge" : ""}`}
         data-flip-id={item.id}
         style={style}
-        onClick={open}
+        {...press}
         aria-label={title}
       >
         <span className="k-src">
@@ -90,7 +95,7 @@ export function Tile({ item, now, waiting, onOpen }: TileProps) {
   }
 
   return (
-    <button type="button" className={`k-tile ${shape}`} data-flip-id={item.id} onClick={open} aria-label={title}>
+    <button type="button" className={`k-tile ${shape}`} data-flip-id={item.id} {...press} aria-label={title}>
       {/* eslint-disable-next-line @next/next/no-img-element -- remote thumbnails in a static export. */}
       <img className="k-thumb" src={item.thumbnail_url} alt="" loading="lazy" referrerPolicy="no-referrer" />
       <span className="k-src">

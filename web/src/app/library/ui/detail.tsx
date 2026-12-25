@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, type PointerEvent } from "react";
 
 import type { Item, Space } from "@/lib/data";
 import { ES } from "@/lib/i18n/es";
@@ -42,6 +42,25 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
     gsap.to(".k-detail", { ...(isPhoneLayout() ? { yPercent: 100 } : { x: 40, opacity: 0 }), duration: 0.28, ease: "power2.in", onComplete: onClose });
   });
 
+  // Phone: drag the top of the sheet down to close it.
+  const drag = useRef<{ y: number; dy: number } | null>(null);
+  const onDragStart = (event: PointerEvent<HTMLDivElement>) => {
+    if (!isPhoneLayout()) return;
+    drag.current = { y: event.clientY, dy: 0 };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onDragMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    drag.current.dy = Math.max(0, event.clientY - drag.current.y);
+    gsap.set(event.currentTarget.parentElement, { y: drag.current.dy });
+  };
+  const onDragEnd = (event: PointerEvent<HTMLDivElement>) => {
+    const moved = drag.current?.dy ?? 0;
+    drag.current = null;
+    if (moved > 90) close();
+    else gsap.to(event.currentTarget.parentElement, { y: 0, duration: 0.3, ease: "power3.out" });
+  };
+
   const title = item.title || hostOf(item.url) || item.url;
   const toggle = (id: string) =>
     onSpaces(item.id, item.space_ids.includes(id) ? item.space_ids.filter((other) => other !== id) : [...item.space_ids, id]);
@@ -53,7 +72,9 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
     <div ref={ref} onKeyDown={(event) => event.key === "Escape" && close()}>
       <div className="k-scrim" onClick={close} />
       <div className="k-detail" role="dialog" aria-modal="true" aria-label={title}>
-        <span className="k-grab" aria-hidden="true" />
+        <div className="k-sheet-top" onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
+          <span className="k-grab" aria-hidden="true" />
+        </div>
         <button type="button" className="k-close" onClick={close} aria-label={ES.detail.close} autoFocus>
           <Icon name="close" />
         </button>

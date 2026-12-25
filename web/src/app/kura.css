@@ -247,7 +247,7 @@
   .k-detail { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-width: none; max-height: 86dvh; border-radius: 28px 28px 0 0; }
   .k-detail .k-media { margin: 0; border-radius: 18px; overflow: hidden; }
   .k-grab { display: block; width: 40px; height: 5px; border-radius: 3px; background: #333; margin: 10px auto 14px; flex: none; }
-  .k-detail .k-close { display: none; }
+  .k-detail .k-close { top: 10px; right: 14px; width: 38px; height: 38px; background: #222; }
   .k-detail-body { padding: 14px 18px calc(28px + var(--sab)); }
 }
 
@@ -342,3 +342,30 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
 .k-winbtns svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; shape-rendering: crispEdges; }
 .k-app.with-titlebar { padding-top: 32px; }
 .k-tile.cover:hover .k-headline, .k-tile.cover:focus-visible .k-headline { -webkit-line-clamp: 2; }
+
+/* Phone sheet: the top strip is the drag handle. */
+.k-sheet-top { flex: none; touch-action: none; }
+@media (max-width: 767px), (hover: none) and (max-height: 600px) { .k-sheet-top { padding: 4px 0 6px; cursor: grab; } }
+
+/* Tiles: no text selection or system callout on long press. */
+.k-tile { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+
+/* Quick actions: a popover at the pointer on desktop, a bottom sheet on the phone. */
+.k-scrim.clear { background: transparent; }
+.k-menu {
+  position: fixed; z-index: 45; width: 248px; padding: 8px; border-radius: 16px; background: #1a1a1a;
+  box-shadow: 0 0 0 1px var(--line), 0 20px 50px rgba(0, 0, 0, 0.55); transform-origin: top left; display: flex; flex-direction: column; gap: 2px;
+}
+.k-menu-title { padding: 6px 10px 8px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.k-menu .k-menu-item { width: 100%; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 10px; color: var(--text); font-size: 14px; text-align: left; }
+.k-menu .k-menu-item:hover { background: #242424; }
+.k-menu .k-menu-item.danger { color: #ff8a78; }
+.k-menu .k-menu-item:disabled { opacity: 0.5; }
+.k-menu-section { font-family: var(--pixel); font-size: 11px; letter-spacing: 0.08em; color: #7a7a7a; padding: 10px 10px 6px; }
+.k-menu .k-chips { padding: 0 8px 8px; }
+.k-menu.sheet {
+  left: 0; right: 0; bottom: 0; width: auto; border-radius: 26px 26px 0 0; padding: 0 14px calc(18px + var(--sab)); transform-origin: bottom center; gap: 4px;
+}
+.k-menu.sheet .k-grab { display: block; width: 40px; height: 5px; border-radius: 3px; background: #333; margin: 10px auto 8px; }
+.k-menu.sheet .k-menu-item { height: 50px; font-size: 15px; padding: 0 12px; }
+.k-menu.sheet .k-menu-title { font-size: 13px; padding: 4px 12px 12px; }

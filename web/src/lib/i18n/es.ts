@@ -72,6 +72,12 @@ export const ES = {
     failedNote: "Algo salió mal.",
     confirmDelete: (title: string) => `¿Eliminar "${title}"? No se puede deshacer.`,
   },
+  menu: {
+    details: "Ver detalles",
+    copy: "Copiar enlace",
+    copied: "Copiado",
+    moveTo: "ESPACIOS",
+  },
   create: {
     open: "Agregar",
     addLink: "Agregar enlace",
