@@ -38,3 +38,8 @@ design/references/**
 
 # Local-only agent skills (the user keeps the brand skill private)
 .claude/skills/
+
+# Design proposals stay local, like the brand
+design/proposals/*
+!design/proposals/.gitkeep
+.claude/launch.json
