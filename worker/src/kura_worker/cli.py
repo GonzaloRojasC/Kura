@@ -171,9 +171,12 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
     addresses = lan_addresses if settings.lan else list
     thumbs = ThumbnailStore(settings.data_dir / "thumbs")
     from .embeddings import FastEmbedder, VectorIndex, VectorRefresher
+    from .tags import TagNormalizer
 
-    vectors = VectorIndex(store, FastEmbedder(settings.data_dir / "models"))
-    refresher = VectorRefresher(vectors)
+    embedder = FastEmbedder(settings.data_dir / "models")
+    vectors = VectorIndex(store, embedder)
+    tags = TagNormalizer(store, embedder)
+    refresher = VectorRefresher(vectors, after=[tags.unify_once])
     app = create_app(
         store,
         port=settings.port,
@@ -190,7 +193,7 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
     worker_thread = None
     cleanup = []
     if with_worker:
-        worker, cleanup = _build_worker(settings, store, thumbs)
+        worker, cleanup = _build_worker(settings, store, thumbs, tags)
         worker_thread = threading.Thread(target=worker.run, name="kura-worker")
         worker_thread.start()
     log.info(
@@ -218,7 +221,7 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
         store.close()
 
 
-def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore):
+def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags=None):
     from .extract.fetch import SafeFetcher
     from .extract.router import ContentExtractor
     from .extract.youtube import youtube_transcripts
@@ -250,6 +253,7 @@ def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore):
         FallbackSynthesizer(writers),
         thumbs=thumbs,
         fetcher=fetcher,
+        tags=tags,
     )
     checker = SourceChecker(store, fetcher)
 

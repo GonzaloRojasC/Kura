@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -227,8 +228,14 @@ class VectorIndex:
 class VectorRefresher:
     """Keeps the vectors current from a background thread."""
 
-    def __init__(self, index: VectorIndex, every: float = 30.0) -> None:
+    def __init__(
+        self,
+        index: VectorIndex,
+        every: float = 30.0,
+        after: list[Callable[[], object]] | None = None,
+    ) -> None:
         self._index = index
+        self._after = after or []
         self._every = every
         self._stop = threading.Event()
         self._thread = threading.Thread(
@@ -247,6 +254,8 @@ class VectorRefresher:
             try:
                 while self._index.refresh() and not self._stop.is_set():
                     pass
+                for chore in self._after:
+                    chore()
             except Exception:  # try again next round
                 log.exception("Meaning search could not refresh its vectors")
             self._stop.wait(self._every)

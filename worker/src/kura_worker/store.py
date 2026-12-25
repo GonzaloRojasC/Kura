@@ -128,6 +128,19 @@ create table if not exists item_vectors (
   vector blob not null
 );
 
+create table if not exists tag_aliases (
+  alias text primary key,
+  canonical text not null
+);
+
+create table if not exists tag_suggestions (
+  tag text not null,
+  candidate text not null,
+  score real not null,
+  dismissed integer not null default 0,
+  primary key (tag, candidate)
+);
+
 create table if not exists token_log (
   id integer primary key,
   at text not null,
@@ -389,6 +402,107 @@ class Store:
             " returning cast(value as integer)"
         ).fetchone()
         return row[0]
+
+    def get_meta(self, key: str) -> str | None:
+        with self.read() as conn:
+            row = conn.execute(
+                "select value from meta where key = ?", (key,)
+            ).fetchone()
+        return row[0] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self.write() as conn:
+            conn.execute(
+                "insert or replace into meta (key, value) values (?, ?)", (key, value)
+            )
+
+    def tag_counts(self) -> list[tuple[str, int]]:
+        """Every tag in use and on how many links, most used first."""
+        with self.read() as conn:
+            rows = conn.execute(
+                "select t.value, count(*) as n from items, json_each(items.tags) t"
+                " group by t.value order by n desc, t.value"
+            ).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
+    def tag_aliases(self) -> dict[str, str]:
+        with self.read() as conn:
+            return dict(conn.execute("select alias, canonical from tag_aliases"))
+
+    def add_tag_alias(self, alias: str, canonical: str) -> None:
+        with self.write() as conn:
+            self._alias(conn, alias, canonical)
+
+    @staticmethod
+    def _alias(conn: sqlite3.Connection, alias: str, canonical: str) -> None:
+        conn.execute(
+            "update tag_aliases set canonical = ? where canonical = ?",
+            (canonical, alias),
+        )
+        conn.execute(
+            "insert or replace into tag_aliases (alias, canonical) values (?, ?)",
+            (alias, canonical),
+        )
+
+    def rename_tag(self, old: str, new: str) -> int:
+        """Replaces `old` with `new` on every link (phones get it on the next
+        sync) and remembers `old` as an alias. Returns how many links changed."""
+        with self.write() as conn:
+            rows = conn.execute(
+                "select id, tags from items where exists"
+                " (select 1 from json_each(items.tags) t where t.value = ?)",
+                (old,),
+            ).fetchall()
+            now = self.now()
+            for row in rows:
+                tags = [new if tag == old else tag for tag in json.loads(row["tags"])]
+                unique = list(dict.fromkeys(tags))
+                conn.execute(
+                    "update items set tags = ?, updated_at = ?, rev = ? where id = ?",
+                    (json.dumps(unique), now, self.next_rev(conn), row["id"]),
+                )
+                self.reindex(conn, row["id"])
+            self._alias(conn, old, new)
+            conn.execute(
+                "delete from tag_suggestions where tag = ? or candidate = ?", (old, old)
+            )
+            return len(rows)
+
+    def suggest_tag(self, tag: str, candidate: str, score: float) -> None:
+        """Offers to merge `tag` into `candidate`, unless already offered or refused."""
+        with self.write() as conn:
+            conn.execute(
+                "insert or ignore into tag_suggestions (tag, candidate, score)"
+                " values (?, ?, ?)",
+                (tag, candidate, score),
+            )
+
+    def dismiss_tag_suggestion(self, tag: str, candidate: str) -> None:
+        with self.write() as conn:
+            conn.execute(
+                "insert into tag_suggestions (tag, candidate, score, dismissed)"
+                " values (?, ?, 0, 1) on conflict (tag, candidate)"
+                " do update set dismissed = 1",
+                (tag, candidate),
+            )
+
+    def tag_suggestions(self) -> list[dict[str, Any]]:
+        counts = dict(self.tag_counts())
+        with self.read() as conn:
+            rows = conn.execute(
+                "select tag, candidate, score from tag_suggestions"
+                " where dismissed = 0 order by score desc, tag"
+            ).fetchall()
+        return [
+            {
+                "tag": row["tag"],
+                "candidate": row["candidate"],
+                "score": row["score"],
+                "tag_count": counts.get(row["tag"], 0),
+                "candidate_count": counts.get(row["candidate"], 0),
+            }
+            for row in rows
+        ]
 
     def log_tokens(
         self,

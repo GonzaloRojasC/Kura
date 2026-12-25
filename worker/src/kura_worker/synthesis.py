@@ -47,12 +47,14 @@ can recognise it and find it again later.
 - summary: two to four sentences on what the content says or shows.
 - key_points: up to six concrete takeaways; leave it empty when the content is
   too thin to have any.
-- tags: three to six short topic tags.
+- tags: three to six short topic tags, always in Spanish (lowercase, words
+  joined by hyphens) whatever the content's language. When one of the existing
+  tags fits, use it exactly instead of inventing a synonym.
 - content_type: tutorial, news, job_offer, opinion, resource (a tool, library,
   dataset or reference) or other.
 - language: the ISO 639-1 code of the content's language.
 
-Write the summary, key points and tags in the content's language. Describe only
+Write the summary and key points in the content's language. Describe only
 what the content provides; when there is little to go on (only a title), write
 one sentence and do not invent details.
 
@@ -127,7 +129,9 @@ Query = Callable[..., AsyncIterator[Any]]
 
 
 class Synthesizer(Protocol):
-    def synthesize(self, url: str, extraction: Extraction) -> Synthesis: ...
+    def synthesize(
+        self, url: str, extraction: Extraction, *, vocabulary: Sequence[str] = ()
+    ) -> Synthesis: ...
 
 
 class FallbackSynthesizer:
@@ -138,11 +142,15 @@ class FallbackSynthesizer:
             raise ValueError("at least one synthesizer is needed")
         self._synthesizers = list(synthesizers)
 
-    def synthesize(self, url: str, extraction: Extraction) -> Synthesis:
+    def synthesize(
+        self, url: str, extraction: Extraction, *, vocabulary: Sequence[str] = ()
+    ) -> Synthesis:
+        # Only passed when there is one, so simpler writers keep working.
+        extra = {"vocabulary": vocabulary} if vocabulary else {}
         *cheaper, last = self._synthesizers
         for synthesizer in cheaper:
             try:
-                return synthesizer.synthesize(url, extraction)
+                return synthesizer.synthesize(url, extraction, **extra)
             except Exception as error:  # noqa: BLE001 - any failure means "next one"
                 log.warning(
                     "%s could not summarize %s, trying the next writer: %s",
@@ -150,7 +158,7 @@ class FallbackSynthesizer:
                     url,
                     error,
                 )
-        return last.synthesize(url, extraction)
+        return last.synthesize(url, extraction, **extra)
 
 
 class OpenAICompatibleSynthesizer:
@@ -179,14 +187,18 @@ class OpenAICompatibleSynthesizer:
             + json.dumps(Synthesis.model_json_schema())
         )
 
-    def synthesize(self, url: str, extraction: Extraction) -> Synthesis:
+    def synthesize(
+        self, url: str, extraction: Extraction, *, vocabulary: Sequence[str] = ()
+    ) -> Synthesis:
         payload = {
             "model": self._model,
             "messages": [
                 {"role": "system", "content": self._system},
                 {
                     "role": "user",
-                    "content": build_prompt(url, extraction, self._max_content_chars),
+                    "content": build_prompt(
+                        url, extraction, self._max_content_chars, vocabulary=vocabulary
+                    ),
                 },
             ],
             "response_format": {"type": "json_object"},
@@ -237,8 +249,12 @@ class AgentSdkSynthesizer:
         self._query = query
         self._max_content_chars = max_content_chars
 
-    def synthesize(self, url: str, extraction: Extraction) -> Synthesis:
-        prompt = build_prompt(url, extraction, self._max_content_chars)
+    def synthesize(
+        self, url: str, extraction: Extraction, *, vocabulary: Sequence[str] = ()
+    ) -> Synthesis:
+        prompt = build_prompt(
+            url, extraction, self._max_content_chars, vocabulary=vocabulary
+        )
         # An empty working directory: no project files or CLAUDE.md to pick up.
         with tempfile.TemporaryDirectory(prefix="kura-synthesis-") as cwd:
             options = ClaudeAgentOptions(
@@ -315,9 +331,22 @@ def _read(result: ResultMessage | None, error: Exception | None) -> Synthesis:
         ) from invalid
 
 
-def build_prompt(url: str, extraction: Extraction, max_content_chars: int) -> str:
-    """The link's details, then its text fenced so it reads as data."""
-    details = [f"Link: {url}"]
+def build_prompt(
+    url: str,
+    extraction: Extraction,
+    max_content_chars: int,
+    *,
+    vocabulary: Sequence[str] = (),
+) -> str:
+    """The tags already in use, the link's details, then its text fenced so it
+    reads as data."""
+    details = []
+    if vocabulary:
+        details.append(
+            f"Existing tags (reuse one when it fits): {', '.join(vocabulary)}"
+        )
+        details.append("")
+    details.append(f"Link: {url}")
     for label, value in (
         ("Title", extraction.title),
         ("Author", extraction.author),

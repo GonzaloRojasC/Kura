@@ -8,6 +8,7 @@ from .extract import Extraction
 from .extract.fetch import Fetcher
 from .queue import ClaimedJob
 from .synthesis import Synthesizer
+from .tags import TagNormalizer
 from .thumbs import ThumbnailStore
 
 log = logging.getLogger(__name__)
@@ -23,15 +24,30 @@ class Pipeline:
         *,
         thumbs: ThumbnailStore | None = None,
         fetcher: Fetcher | None = None,
+        tags: TagNormalizer | None = None,
     ) -> None:
         self._extract = extract
+        self._tags = tags
         self._synthesizer = synthesizer
         self._thumbs = thumbs
         self._fetcher = fetcher
 
     def __call__(self, job: ClaimedJob) -> Extraction:
         extraction = self._extract(job)
-        synthesis = self._synthesizer.synthesize(job.canonical_url, extraction)
+        if self._tags is None:
+            synthesis = self._synthesizer.synthesize(job.canonical_url, extraction)
+        else:
+            synthesis = self._synthesizer.synthesize(
+                job.canonical_url, extraction, vocabulary=self._tags.vocabulary()
+            )
+            try:
+                tags = self._tags.normalize(list(synthesis.tags))
+            except Exception as error:  # noqa: BLE001 - keep the model's tags
+                log.warning(
+                    "Could not tidy the tags of %s: %s", job.canonical_url, error
+                )
+            else:
+                synthesis = synthesis.model_copy(update={"tags": tags})
         metadata = dict(extraction.metadata)
         if synthesis.provider:
             metadata["synthesized_by"] = synthesis.provider

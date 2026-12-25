@@ -591,6 +591,32 @@ def create_app(
 
     downloads = downloads_dir or Path.home() / "Downloads"
 
+    def tag_of(value: Any) -> str | None:
+        if not isinstance(value, str):
+            return None
+        tag = value.strip().lower()
+        return tag if 0 < len(tag) <= 50 else None
+
+    async def tag_suggestions(request: Request) -> Response:
+        found = await run_in_threadpool(store.tag_suggestions)
+        return JSONResponse({"suggestions": found})
+
+    async def merge_tags(request: Request) -> Response:
+        body = await body_of(request) or {}
+        old, new = tag_of(body.get("from")), tag_of(body.get("to"))
+        if old is None or new is None or old == new:
+            return error("invalid_tags", 400)
+        changed = await run_in_threadpool(store.rename_tag, old, new)
+        return JSONResponse({"items": changed})
+
+    async def dismiss_tag(request: Request) -> Response:
+        body = await body_of(request) or {}
+        tag, candidate = tag_of(body.get("tag")), tag_of(body.get("candidate"))
+        if tag is None or candidate is None:
+            return error("invalid_tags", 400)
+        await run_in_threadpool(store.dismiss_tag_suggestion, tag, candidate)
+        return Response(status_code=204)
+
     async def vault_export(request: Request) -> Response:
         path = await run_in_threadpool(export_vault, store, thumbs, downloads)
         return JSONResponse({"path": str(path)})
@@ -615,6 +641,9 @@ def create_app(
         Route("/api/vault/import", loopback_only(vault_import), methods=["POST"]),
         Route("/api/thumbs/{id}", get_thumb, methods=["GET"]),
         Route("/api/usage", loopback_only(token_usage), methods=["GET"]),
+        Route("/api/tags/suggestions", loopback_only(tag_suggestions), methods=["GET"]),
+        Route("/api/tags/merge", loopback_only(merge_tags), methods=["POST"]),
+        Route("/api/tags/dismiss", loopback_only(dismiss_tag), methods=["POST"]),
         Route("/api/pairing/info", loopback_only(pairing_info), methods=["GET"]),
         Route("/api/pairing", loopback_only(create_pairing), methods=["POST"]),
         Route("/api/pair", pair, methods=["POST"]),
