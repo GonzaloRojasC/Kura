@@ -22,7 +22,7 @@ describe("normalizeUrl", () => {
 
     it("removes the Instagram igsh and igshid parameters", () => {
       expect(normalizeUrl("https://www.instagram.com/reel/C1abc/?igsh=MWQ1ZGUx").canonicalUrl).toBe(
-        "https://www.instagram.com/reel/C1abc/",
+        "https://www.instagram.com/p/C1abc/",
       );
       expect(normalizeUrl("https://www.instagram.com/p/C2xyz/?igshid=ZmY2").canonicalUrl).toBe(
         "https://www.instagram.com/p/C2xyz/",
@@ -140,5 +140,76 @@ describe("normalizeUrl", () => {
     it("rejects URLs with embedded credentials", () => {
       expect(() => normalizeUrl("https://user:secret@example.com/x")).toThrow(InvalidUrlError);
     });
+  });
+
+  describe("same content on one platform is one canonical URL", () => {
+    it.each([
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s&list=PL1",
+      "https://www.youtube.com/watch?feature=share&v=dQw4w9WgXcQ",
+      "https://youtube.com/shorts/dQw4w9WgXcQ?si=x",
+      "https://m.youtube.com/shorts/dQw4w9WgXcQ",
+      "https://www.youtube.com/live/dQw4w9WgXcQ",
+      "https://www.youtube.com/embed/dQw4w9WgXcQ",
+      "https://youtu.be/dQw4w9WgXcQ?t=3",
+    ])("YouTube %s is the watch URL", (url) => {
+      expect(normalizeUrl(url).canonicalUrl).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    });
+
+    it("keeps YouTube pages that are not a video", () => {
+      expect(normalizeUrl("https://www.youtube.com/@channel/videos").canonicalUrl).toBe(
+        "https://www.youtube.com/@channel/videos",
+      );
+    });
+
+    it.each([
+      "https://www.instagram.com/p/C1abc/",
+      "https://instagram.com/reel/C1abc/?igsh=x",
+      "https://www.instagram.com/reels/C1abc",
+      "https://www.instagram.com/tv/C1abc/?utm_source=ig",
+      "https://www.instagram.com/someone/reel/C1abc/",
+    ])("Instagram %s is the post URL", (url) => {
+      expect(normalizeUrl(url).canonicalUrl).toBe("https://www.instagram.com/p/C1abc/");
+    });
+
+    it("keeps Instagram profiles", () => {
+      expect(normalizeUrl("https://www.instagram.com/someone/").canonicalUrl).toBe("https://www.instagram.com/someone/");
+    });
+
+    it("drops the query of TikTok video links", () => {
+      expect(
+        normalizeUrl("https://www.tiktok.com/@user/video/7300000000000000000?is_from_webapp=1&sender_device=pc").canonicalUrl,
+      ).toBe("https://www.tiktok.com/@user/video/7300000000000000000");
+      expect(normalizeUrl("https://m.tiktok.com/@user/video/7300000000000000000").canonicalUrl).toBe(
+        "https://www.tiktok.com/@user/video/7300000000000000000",
+      );
+    });
+
+    it.each([
+      "https://x.com/user/status/1700000000000000000",
+      "https://twitter.com/user/status/1700000000000000000?s=20",
+      "https://mobile.twitter.com/someone_else/status/1700000000000000000",
+      "https://x.com/i/web/status/1700000000000000000",
+    ])("X %s is one post URL", (url) => {
+      expect(normalizeUrl(url).canonicalUrl).toBe("https://x.com/i/status/1700000000000000000");
+    });
+
+    it("leaves short links that need a redirect as they are", () => {
+      expect(normalizeUrl("https://vm.tiktok.com/ZMabc/").canonicalUrl).toBe("https://vm.tiktok.com/ZMabc/");
+    });
+
+    it("keeps the same content on two platforms as two links", () => {
+      expect(normalizeUrl("https://www.youtube.com/shorts/abc123").canonicalUrl).not.toBe(
+        normalizeUrl("https://www.tiktok.com/@user/video/123").canonicalUrl,
+      );
+    });
+  });
+
+  it.each([
+    "https://www.instagram.com/reels/audio/1234567890/",
+    "https://www.youtube.com/embed/videoseries?list=PL123",
+    "https://www.youtube.com/embed/live_stream?channel=UC123",
+  ])("keeps %s, which only looks like one piece of content", (url) => {
+    expect(normalizeUrl(url).canonicalUrl).toBe(url);
   });
 });

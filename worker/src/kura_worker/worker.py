@@ -77,8 +77,11 @@ class Worker:
             )
             log.exception("job %s failed (%s)", job.job_id, status)
         else:
-            if extraction is not None:
-                self._queue.save_extraction(job.job_id, worker_id, extraction)
+            if extraction is not None and not self._queue.save_extraction(
+                job.job_id, worker_id, extraction
+            ):
+                log.info("job %s: same content as a saved link, merged", job.job_id)
+                return
             self._queue.complete(job.job_id, worker_id)
             log.info("job %s done", job.job_id)
 

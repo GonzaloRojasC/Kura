@@ -1,0 +1,47 @@
+# Phase 7 — Robust capture and the vault
+
+Objective: links keep their thumbnail and stay understandable when the source disappears; same-platform duplicates merge; the whole library can be exported and imported.
+Branch: `main` (trunk-based, push after each verified commit). Delivery: work-unit commits. Test runners: `cd worker && uv run pytest -q`; `cd web && npm test`, `npx eslint src`, `npx tsc --noEmit`, `npm run build`.
+
+## Specs
+
+- S1 (roadmap S14) — Thumbnails kept on the PC (compressed), because social CDN links expire.
+  - After processing, the PC downloads the thumbnail, resizes it (max 640 px wide) and saves it as WebP in its data folder; the item's `metadata.thumb` records it. A failed download never fails the job.
+  - The PC serves it at `GET /api/thumbs/{id}`. The desktop shows the saved copy and falls back to `thumbnail_url`.
+  - The phone downloads each saved thumbnail during sync and keeps it locally, so it shows offline.
+- S2 (roadmap S16) — Unreachable sources: "que se quede guardado y que indique que no se puede capturar" (private or deleted at capture time). No AI.
+  - When processing fails because the page is gone or private (HTTP 401, 403, 404, 410, 451, or a private/removed YouTube video), the item stays saved with its preview and `metadata.availability = "unavailable"`. The UI says it could not be captured (private or deleted) instead of showing a technical error. Retry still works.
+- S3 (roadmap S15) — Deleted sources: "en caso sean la fuente sea un Instagram o TikTok, se haya eliminado la fuente oficial, que te salga un mensajito o un nuevo tag de que indique que ha sido eliminado. Esto sin usar token ... Me gustaría que sea automático o por código."
+  - The PC rechecks processed links in the background, by code and without tokens: a few links at a time, each at most once a week. Only clear signals count: HTTP 404/410, YouTube oEmbed saying the video is gone, TikTok oEmbed refusing the link.
+  - A removed link gets `metadata.availability = "removed"` (and `removed_at`); it syncs to the phone. The tile shows a small "Eliminado" badge and the detail explains it. If the link comes back, the flag is cleared.
+- S4 (roadmap S17) — Duplicates: "Solamente me interesan los duplicados de una misma plataforma." Same content on two platforms stays as two items.
+  - The canonical URL identifies the content within a platform: YouTube `watch`, `shorts`, `live`, `embed` and `youtu.be` with the same video id are one item; Instagram `p`, `reel`, `reels`, `tv` with the same code are one item; TikTok and X/Twitter status links drop their query; X and Twitter are one host. Python and TypeScript normalizers stay in step.
+  - Short links that only reveal the content after a redirect (vm.tiktok.com, tiktok.com/t/…) are resolved by the worker; when the resolved link is already saved, the newer item merges into the older one (spaces kept) and disappears with a tombstone.
+- S5 (roadmap S18) — Export the vault: "tendríamos la opción de exportar nuestra bóveda ... y que cada uno independientemente lo guarde en el medio que él desee como forma de respaldo". One file (library, thumbnails, settings) plus an import that restores it. No cloud provider integration for now.
+  - The desktop's settings get "Exportar bóveda": the PC writes one `.zip` (library JSON with full text, spaces and memberships, saved thumbnails, non-secret settings) into the user's Downloads folder and the UI shows where.
+  - "Importar bóveda" takes that file and merges it: items and spaces that are missing are added, existing ones are kept. Secrets (API keys, device tokens) are never exported.
+  - Assumption: export and import run on the desktop (the PC holds the vault); the phone gets imported items through sync.
+
+## Tasks
+
+| ID | Specs | Route | Status | Evidence |
+|---|---|---|---|---|
+| T1 | S4 | inline | done | RED 18 py / 17 ts; GREEN worker 468, web capture 57; Risk: item 1 (startup rewrite of stored canonical URLs + merge, DB backup first) |
+| T2 | S2, S3 | inline | pending | |
+| T3 | S1 | inline | pending | |
+| T4 | S5 | inline | pending | |
+| T5 | S1–S5 | inline | pending | |
+
+- T1 — Same-platform canonical URLs (Python + TypeScript) and merge after redirect resolution.
+- T2 — Unavailable at capture, background recheck for removed sources, badges and messages.
+- T3 — Thumbnails saved on the PC, served, used on desktop and cached on the phone.
+- T4 — Vault export and import.
+- T5 — Full checks, desktop and APK builds, install, device check with the user.
+
+Route evidence: each unit is one behavior; units touch shared files (server.py, store.py, es.ts, tile.tsx), so they run inline one after another (no Writer trigger).
+
+## Log
+
+- L1 (2026-12-25, user): "arrancá la fase 7"
+- L2: scope taken from the roadmap (`roadmap-phases-4-9.md`, S14–S18). Decisions taken as defaults, recorded here: availability lives in `metadata` (no schema change); weekly background recheck, few links per run; export writes to Downloads; import merges.
+- L3: T1 done. YouTube watch/shorts/live/embed/youtu.be → watch?v=ID (start time and playlist dropped), Instagram p/reel/reels/tv → /p/CODE/, TikTok video and X status drop the query (X → x.com/i/status/ID). Opening an older library re-applies the rules once (meta canonical_version=2), backs the database up next to itself, keeps the older item and moves spaces over. vm/vt.tiktok.com and tiktok.com/t/ links take the canonical URL they redirect to, or merge into the saved one. The phone needs no change: the PC answers duplicates with the existing id and syncs tombstones.

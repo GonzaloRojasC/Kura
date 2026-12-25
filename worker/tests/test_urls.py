@@ -22,7 +22,7 @@ def test_removes_the_youtube_si_share_parameter():
 def test_removes_instagram_igsh_and_igshid_parameters():
     assert (
         canonical("https://www.instagram.com/reel/C1abc/?igsh=MWQ1ZGUx")
-        == "https://www.instagram.com/reel/C1abc/"
+        == "https://www.instagram.com/p/C1abc/"
     )
     assert (
         canonical("https://www.instagram.com/p/C2xyz/?igshid=ZmY2")
@@ -68,10 +68,11 @@ def test_expands_youtu_be_short_links_to_the_watch_url():
     )
 
 
-def test_youtu_be_keeps_other_parameters_after_the_video_id():
+def test_youtu_be_drops_other_parameters_after_the_video_id():
+    # The same video at another start time is the same content.
     assert (
         canonical("https://youtu.be/dQw4w9WgXcQ?t=42")
-        == "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42"
+        == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
     )
 
 
@@ -172,3 +173,99 @@ def test_rejects_urls_longer_than_2048_characters():
     normalize_url(base + "a" * (2048 - len(base)))
     with pytest.raises(InvalidUrlError):
         normalize_url(base + "a" * (2049 - len(base)))
+
+
+# -- same content on one platform is one canonical URL (phase 7, S4) ---------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s&list=PL1",
+        "https://www.youtube.com/watch?feature=share&v=dQw4w9WgXcQ",
+        "https://youtube.com/shorts/dQw4w9WgXcQ?si=x",
+        "https://m.youtube.com/shorts/dQw4w9WgXcQ",
+        "https://www.youtube.com/live/dQw4w9WgXcQ",
+        "https://www.youtube.com/embed/dQw4w9WgXcQ",
+        "https://youtu.be/dQw4w9WgXcQ?t=3",
+    ],
+)
+def test_every_youtube_link_to_one_video_is_the_same(url):
+    assert canonical(url) == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+
+def test_youtube_pages_that_are_not_a_video_keep_their_path():
+    assert canonical("https://www.youtube.com/@channel/videos") == (
+        "https://www.youtube.com/@channel/videos"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.instagram.com/p/C1abc/",
+        "https://instagram.com/reel/C1abc/?igsh=x",
+        "https://www.instagram.com/reels/C1abc",
+        "https://www.instagram.com/tv/C1abc/?utm_source=ig",
+        "https://www.instagram.com/someone/reel/C1abc/",
+    ],
+)
+def test_every_instagram_link_to_one_post_is_the_same(url):
+    assert canonical(url) == "https://www.instagram.com/p/C1abc/"
+
+
+def test_instagram_profiles_keep_their_path():
+    assert canonical("https://www.instagram.com/someone/") == (
+        "https://www.instagram.com/someone/"
+    )
+
+
+def test_tiktok_video_links_drop_their_query():
+    assert canonical(
+        "https://www.tiktok.com/@user/video/7300000000000000000?is_from_webapp=1&sender_device=pc"
+    ) == "https://www.tiktok.com/@user/video/7300000000000000000"
+    assert canonical("https://m.tiktok.com/@user/video/7300000000000000000") == (
+        "https://www.tiktok.com/@user/video/7300000000000000000"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://x.com/user/status/1700000000000000000",
+        "https://twitter.com/user/status/1700000000000000000?s=20",
+        "https://mobile.twitter.com/someone_else/status/1700000000000000000",
+        "https://x.com/i/web/status/1700000000000000000",
+    ],
+)
+def test_every_x_link_to_one_post_is_the_same(url):
+    assert canonical(url) == "https://x.com/i/status/1700000000000000000"
+
+
+def test_short_links_that_need_a_redirect_stay_as_they_are():
+    assert canonical("https://vm.tiktok.com/ZMabc/") == "https://vm.tiktok.com/ZMabc/"
+
+
+def test_the_same_content_on_two_platforms_stays_two_links():
+    assert canonical("https://www.youtube.com/shorts/abc123") != canonical(
+        "https://www.tiktok.com/@user/video/123"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.instagram.com/reels/audio/1234567890/",
+        "https://www.youtube.com/embed/videoseries?list=PL123",
+        "https://www.youtube.com/embed/live_stream?channel=UC123",
+    ],
+)
+def test_pages_that_only_look_like_one_piece_of_content_keep_their_url(url):
+    assert canonical(url) == url
+
+
+def test_two_instagram_audio_pages_stay_apart():
+    assert canonical("https://www.instagram.com/reels/audio/111/") != canonical(
+        "https://www.instagram.com/reels/audio/222/"
+    )

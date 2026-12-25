@@ -13,6 +13,7 @@ from typing import Literal
 
 from .extract import Extraction
 from .store import PREVIEW_COLUMNS, Store, clean, iso
+from .urls import InvalidUrlError, is_short_link, names_one_item, normalize_url
 
 LEASE = timedelta(minutes=15)
 BACKOFF_BASE = timedelta(seconds=30)
@@ -117,8 +118,11 @@ class JobQueue:
 
     def save_extraction(
         self, job_id: int, worker_id: str, extraction: Extraction
-    ) -> None:
+    ) -> bool:
         """Writes the extraction onto the job's item, only while the job is ours.
+
+        Returns False when the item turned out to be a short link to content
+        already saved: it was merged into that item and its job is gone.
 
         Running it again overwrites the same columns, so a retried job is safe.
         A title, author or thumbnail the extraction did not find keeps the preview
@@ -132,10 +136,13 @@ class JobQueue:
         with store.write() as conn:
             job = self._running_job(conn, job_id, worker_id)
             item = conn.execute(
-                "select metadata from items where id = ?", (job["item_id"],)
+                "select url, source, canonical_url, metadata from items where id = ?",
+                (job["item_id"],),
             ).fetchone()
             if item is None:
                 raise LeaseLostError(f"the item of job {job_id} was deleted")
+            if not self._resolve_short_link(conn, job["item_id"], item, e):
+                return False
             metadata = {**json.loads(item["metadata"]), **clean(e.metadata)}
             language = e.language or (s.language if s is not None else None)
             columns: dict[str, object] = {
@@ -165,6 +172,39 @@ class JobQueue:
                 (*columns.values(), store.now(), store.next_rev(conn), job["item_id"]),
             )
             store.reindex(conn, job["item_id"])
+            return True
+
+    def _resolve_short_link(
+        self, conn: sqlite3.Connection, item_id: str, item: sqlite3.Row, e: Extraction
+    ) -> bool:
+        """A short share link (vm.tiktok.com) takes the canonical URL it redirected to,
+        or merges into the item that already has it. False when it was merged."""
+        final_url = e.metadata.get("final_url")
+        if not final_url or not is_short_link(item["url"]):
+            return True
+        try:
+            resolved = normalize_url(str(final_url))
+        except InvalidUrlError:
+            return True
+        if (
+            resolved.source != item["source"]
+            or resolved.canonical_url == item["canonical_url"]
+            # An expired link lands on the home or login page: that is no identity.
+            or not names_one_item(resolved.canonical_url)
+        ):
+            return True
+        other = conn.execute(
+            "select id from items where canonical_url = ? and id != ?",
+            (resolved.canonical_url, item_id),
+        ).fetchone()
+        if other is not None:
+            self._store.merge_into(conn, other["id"], item_id)
+            return False
+        conn.execute(
+            "update items set canonical_url = ? where id = ?",
+            (resolved.canonical_url, item_id),
+        )
+        return True
 
     def heartbeat(self, worker_id: str, version: str, job_id: int | None) -> None:
         store = self._store

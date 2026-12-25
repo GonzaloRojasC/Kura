@@ -34,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .urls import normalize_url
+from .urls import InvalidUrlError, normalize_url
 
 Clock = Callable[[], datetime]
 
@@ -161,6 +161,9 @@ ITEM_COLUMNS = (
 )
 
 MAX_LIMIT = 500
+
+# Bumped when the canonical URL rules change; opening an older library re-applies them.
+CANONICAL_VERSION = "2"
 PAIRING_LIFETIME = timedelta(minutes=5)
 
 log = logging.getLogger(__name__)
@@ -249,6 +252,7 @@ class Store:
             "insert or ignore into meta (key, value) values ('pc_id', ?)",
             (uuid.uuid4().hex,),
         )
+        self._recanonicalize(path)
 
     def close(self) -> None:
         with self._lock:
@@ -263,6 +267,81 @@ class Store:
             columns = conn.execute("pragma table_info(pairing_codes)").fetchall()
             if "key" not in {column["name"] for column in columns}:
                 conn.execute("alter table pairing_codes add column key text")
+
+    def _recanonicalize(self, path: Path | str) -> None:
+        """Re-applies the current canonical URL rules to every saved item.
+
+        Items that now share a canonical URL are the same content: the older one
+        stays, gets the other's spaces, and the other leaves a tombstone. The
+        database is copied next to itself first, because this rewrites rows.
+        """
+        with self.read() as conn:
+            row = conn.execute(
+                "select value from meta where key = 'canonical_version'"
+            ).fetchone()
+            if row is not None and row[0] == CANONICAL_VERSION:
+                return
+            rows = conn.execute(
+                "select id, url, canonical_url from items order by created_at, id"
+            ).fetchall()
+        changes = []
+        for item in rows:
+            try:
+                canonical = normalize_url(item["url"]).canonical_url
+            except InvalidUrlError:
+                continue
+            if canonical != item["canonical_url"]:
+                changes.append((item["id"], canonical))
+        if changes and str(path) != ":memory:":
+            stamp = self.clock().strftime("%Y%m%d-%H%M%S")
+            backup = sqlite3.connect(f"{path}.before-canonical-v{CANONICAL_VERSION}-{stamp}")
+            with self._lock:
+                self._conn.backup(backup)
+            backup.close()
+        with self.write() as conn:
+            for item_id, canonical in changes:
+                other = conn.execute(
+                    "select id from items where canonical_url = ? and id != ?",
+                    (canonical, item_id),
+                ).fetchone()
+                if other is not None:
+                    # Rows come oldest first, so an item already holding the URL is
+                    # newer unless it was itself just moved there; keep the older one.
+                    keep, drop = sorted(
+                        (item_id, other["id"]),
+                        key=lambda i: conn.execute(
+                            "select created_at, id from items where id = ?", (i,)
+                        ).fetchone()[:],
+                    )
+                    self.merge_into(conn, keep, drop)
+                    if keep != item_id:
+                        continue
+                conn.execute(
+                    "update items set canonical_url = ?, updated_at = ?, rev = ? where id = ?",
+                    (canonical, self.now(), self.next_rev(conn), item_id),
+                )
+            if changes:
+                log.info("Applied the canonical URL rules to %s saved links", len(changes))
+            conn.execute(
+                "insert or replace into meta (key, value) values ('canonical_version', ?)",
+                (CANONICAL_VERSION,),
+            )
+
+    def merge_into(self, conn: sqlite3.Connection, keep_id: str, drop_id: str) -> None:
+        """`drop_id` is the same content as `keep_id`: its spaces move over and it
+        is deleted with a tombstone (its job goes with it)."""
+        conn.execute(
+            "insert or ignore into item_spaces (item_id, space_id, added_at)"
+            " select ?, space_id, added_at from item_spaces where item_id = ?",
+            (keep_id, drop_id),
+        )
+        rev = self.next_rev(conn)
+        conn.execute("delete from items where id = ?", (drop_id,))
+        conn.execute("delete from items_fts where item_id = ?", (drop_id,))
+        conn.execute(
+            "insert or replace into tombstones (id, rev) values (?, ?)", (drop_id, rev)
+        )
+        self._touch_item(conn, keep_id)
 
     # -- plumbing -----------------------------------------------------------
 
