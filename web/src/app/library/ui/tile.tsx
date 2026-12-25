@@ -18,16 +18,19 @@ interface TileProps {
   now: Date;
   /** True on the phone for links captured there and not synced yet. */
   waiting: boolean;
+  /** Touch screens: the details are showing after a first tap. */
+  peeked: boolean;
   onOpen: (item: Item) => void;
 }
 
 /** One link in the bento grid; its shape comes from the URL alone. */
-export function Tile({ item, now, waiting, onOpen }: TileProps) {
+export function Tile({ item, now, waiting, peeked, onOpen }: TileProps) {
   const shape = tileShape(item);
   const title = item.title || hostOf(item.url) || item.url;
   const open = () => onOpen(item);
 
-  if (item.status === "processing") return <LoadingTile shape={shape} item={item} onOpen={open} />;
+  const peek = peeked ? " peek" : "";
+  if (item.status === "processing") return <LoadingTile shape={shape} item={item} onOpen={() => onOpen(item)} />;
 
   const badge = waiting ? (
     <span className="k-badge">
@@ -68,7 +71,8 @@ export function Tile({ item, now, waiting, onOpen }: TileProps) {
     return (
       <button
         type="button"
-        className={`k-tile cover ${shape}${badge ? " has-badge" : ""}`}
+        className={`k-tile cover ${shape}${badge ? " has-badge" : ""}${peek}`}
+        data-flip-id={item.id}
         style={style}
         onClick={open}
         aria-label={title}
@@ -88,7 +92,7 @@ export function Tile({ item, now, waiting, onOpen }: TileProps) {
   }
 
   return (
-    <button type="button" className={`k-tile ${shape}`} onClick={open} aria-label={title}>
+    <button type="button" className={`k-tile ${shape}${peek}`} data-flip-id={item.id} onClick={open} aria-label={title}>
       {/* eslint-disable-next-line @next/next/no-img-element -- remote thumbnails in a static export. */}
       <img className="k-thumb" src={item.thumbnail_url} alt="" loading="lazy" referrerPolicy="no-referrer" />
       <span className="k-src">
@@ -117,7 +121,7 @@ function LoadingTile({ shape, item, onOpen }: { shape: string; item: Item; onOpe
     { scope: ref },
   );
   return (
-    <button ref={ref} type="button" className={`k-tile loading ${shape}`} onClick={onOpen} aria-label={item.title ?? item.url} aria-busy="true">
+    <button ref={ref} type="button" className={`k-tile loading ${shape}`} data-flip-id={item.id} onClick={onOpen} aria-label={item.title ?? item.url} aria-busy="true">
       <span className="k-glow g1" />
       <span className="k-glow g2" />
       <span className="k-src">

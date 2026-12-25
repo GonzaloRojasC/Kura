@@ -2,8 +2,9 @@
 
 import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
+import { Flip } from "gsap/Flip";
 
-gsap.registerPlugin(useGSAP);
+gsap.registerPlugin(useGSAP, Flip);
 
 /** True when the owner asked the system for less motion; animations then jump to their end. */
 export function prefersReducedMotion(): boolean {
@@ -12,7 +13,7 @@ export function prefersReducedMotion(): boolean {
 
 /** True on the phone layout (narrower than 768px). */
 export function isPhoneLayout(): boolean {
-  return typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
+  return typeof window !== "undefined" && window.matchMedia("(max-width: 767px), (hover: none) and (max-height: 600px)").matches;
 }
 
-export { gsap, useGSAP };
+export { Flip, gsap, useGSAP };

@@ -1,6 +1,11 @@
+"use client";
+
+import { useRef } from "react";
+
 import { ES } from "@/lib/i18n/es";
 
 import { Icon } from "./icons";
+import { gsap, prefersReducedMotion, useGSAP } from "./motion";
 
 interface TabBarProps {
   view: string;
@@ -15,8 +20,17 @@ interface TabBarProps {
 /** Phone navigation at the bottom, with the orange + in the middle. */
 export function TabBar({ view, panel, onView, onCreate, onSpaces, onSettings }: TabBarProps) {
   const current = (on: boolean) => (on ? "page" : undefined);
+  const ref = useRef<HTMLElement>(null);
+  // The tab that just became active hops up and settles.
+  useGSAP(
+    () => {
+      if (prefersReducedMotion()) return;
+      gsap.fromTo('[aria-current="page"] svg', { y: 0, scale: 1 }, { keyframes: [{ y: -7, scale: 1.15, duration: 0.18, ease: "power2.out" }, { y: 0, scale: 1, duration: 0.45, ease: "bounce.out" }] });
+    },
+    { scope: ref, dependencies: [view, panel], revertOnUpdate: true },
+  );
   return (
-    <nav className="k-tabbar" aria-label={ES.nav.libraryTab}>
+    <nav ref={ref} className="k-tabbar" aria-label={ES.nav.libraryTab}>
       <button type="button" aria-current={current(!panel && view === "all")} onClick={() => onView("all")}>
         <Icon name="all" className="size-[22px]" />
         {ES.nav.libraryTab}

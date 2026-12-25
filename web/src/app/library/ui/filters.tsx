@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import type { TimeWindow } from "@/lib/ui/time";
 import { ES } from "@/lib/i18n/es";
 
@@ -13,12 +15,14 @@ interface FiltersProps {
   onTag: (tag: string | null) => void;
   when: TimeWindow;
   onWhen: (when: TimeWindow) => void;
+  /** Phone: the space pills, shown first in the same scrolling row. */
+  phoneLead: ReactNode;
 }
 
 const WHEN: TimeWindow[] = ["all", "month", "week"];
 
 /** Source pills, the active tag and the time window; one row on desktop, scrollers on the phone. */
-export function Filters({ sources, total, source, onSource, tag, onTag, when, onWhen }: FiltersProps) {
+export function Filters({ sources, total, source, onSource, tag, onTag, when, onWhen, phoneLead }: FiltersProps) {
   return (
     <>
       <div className="k-filters k-desk-only">
@@ -51,10 +55,10 @@ export function Filters({ sources, total, source, onSource, tag, onTag, when, on
         </div>
       </div>
       <div className="k-scroller k-phone-only">
-        <button type="button" className="k-pill" aria-pressed={source === null} onClick={() => onSource(null)}>
-          {ES.filters.allSources}
-        </button>
-        {sources.map(([name]) => (
+        {phoneLead}
+        {sources.length > 1 && <span className="k-divider" aria-hidden="true" />}
+        {sources.length > 1 &&
+          sources.map(([name]) => (
           <button
             key={name}
             type="button"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import {
   applyChangesToResults,
@@ -31,18 +31,23 @@ import { CreateForm, CreateMenu } from "./ui/create-menu";
 import { Detail } from "./ui/detail";
 import { Filters } from "./ui/filters";
 import { Icon, Mark } from "./ui/icons";
-import { gsap, prefersReducedMotion, useGSAP } from "./ui/motion";
+import { Flip, gsap, isPhoneLayout, prefersReducedMotion, useGSAP } from "./ui/motion";
 import { Overview } from "./ui/overview";
 import { Panel } from "./ui/panel";
 import { Sidebar } from "./ui/sidebar";
 import { TabBar } from "./ui/tab-bar";
 import { Tile } from "./ui/tile";
+import { ViewTitle } from "./ui/view-title";
 
 const SEARCH_DELAY_MS = 300;
 const HEALTH_POLL_MS = 5_000;
 
 const neverChanges = () => () => {};
 const desktopBackend = () => asHttpBackend(getBackend());
+/** Touch screens have no hover: the first tap shows a tile's details. */
+const isTouch = () => window.matchMedia("(hover: none)").matches;
+/** Order of the views, so the phone can slide left or right between them. */
+const viewOrder = (view: string, spaceIds: string[]) => (view === "all" ? 0 : view === "inbox" ? 1 : 2 + spaceIds.indexOf(view));
 
 /** Whether anything in this change set can alter a view or its counts. */
 const altersViews = (changes: SyncChanges) =>
@@ -70,6 +75,7 @@ export function Library() {
   const [tag, setTag] = useState<string | null>(null);
   const [when, setWhen] = useState<TimeWindow>("all");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [peekId, setPeekId] = useState<string | null>(null);
   const [panel, setPanel] = useState<PanelName | null>(null);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -274,14 +280,84 @@ export function Library() {
   const createSpace = (name: string) => changeSpaces(() => getBackend().createSpace(name));
   const closePanel = () => setPanel(null);
 
+  const main = useRef<HTMLElement>(null);
   const bento = useRef<HTMLDivElement>(null);
+  const tiles = () => bento.current?.querySelectorAll<HTMLElement>(".k-tile") ?? [];
+
+  // Changing view: the content slides in from the side of the new view (phone) or rises (desktop),
+  // the overview cards follow, and the tiles assemble in a staggered wave.
+  const lastOrder = useRef(0);
+  const order = viewOrder(view, known.map((space) => space.id));
+  const loaded = list.loading === null;
   useGSAP(
     () => {
+      const direction = Math.sign(order - lastOrder.current);
+      lastOrder.current = order;
       if (prefersReducedMotion()) return;
-      gsap.from(gsap.utils.toArray(".k-tile").slice(0, 24), { opacity: 0, y: 14, duration: 0.4, ease: "power2.out", stagger: 0.025 });
+      const phone = isPhoneLayout();
+      const timeline = gsap.timeline({ defaults: { ease: "power3.out" } });
+      timeline.from(".k-sub, .k-search, .k-space-actions", { opacity: 0, y: 10, duration: 0.4, stagger: 0.05 }, 0.1);
+      timeline.from(".k-stat", { opacity: 0, y: 28, scale: 0.96, duration: 0.6, stagger: 0.08 }, 0.05);
+      timeline.from(".k-filters > *, .k-scroller > *", { opacity: 0, x: phone ? 16 * (direction || 1) : 0, y: phone ? 0 : 8, duration: 0.35, stagger: 0.02 }, 0.15);
+      timeline.from(
+        gsap.utils.toArray<HTMLElement>(".k-tile").slice(0, 24),
+        {
+          opacity: 0,
+          x: phone ? 48 * direction : 0,
+          y: phone && direction ? 0 : 36,
+          scale: 0.92,
+          filter: "blur(8px)",
+          duration: 0.6,
+          clearProps: "filter,transform",
+          stagger: { each: 0.035, grid: "auto", from: "start" },
+        },
+        0.12,
+      );
     },
-    { scope: bento, dependencies: [view, source, tag, when, list.loading === null] },
+    { scope: main, dependencies: [view, loaded], revertOnUpdate: true },
   );
+
+  // Filtering inside a view: tiles that stay glide to their new place, new ones grow in.
+  const flipState = useRef<Flip.FlipState | null>(null);
+  /** Called from the filter handlers, before the state changes, to remember where each tile was. */
+  const rememberTiles = () => {
+    const current = bento.current?.querySelectorAll<HTMLElement>(".k-tile");
+    if (!prefersReducedMotion() && current?.length) flipState.current = Flip.getState(current);
+  };
+  useLayoutEffect(() => {
+    const state = flipState.current;
+    flipState.current = null;
+    if (!state) return;
+    Flip.from(state, {
+      targets: tiles(),
+      duration: 0.6,
+      ease: "power3.inOut",
+      absolute: true,
+      stagger: 0.012,
+      onEnter: (entering) => gsap.fromTo(entering, { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.45, delay: 0.2 }),
+    });
+  }, [source, tag, when]);
+  const filterSource = (next: string | null) => {
+    rememberTiles();
+    setSource(next);
+  };
+  const filterTag = (next: string | null) => {
+    rememberTiles();
+    setTag(next);
+  };
+  const filterWhen = (next: TimeWindow) => {
+    rememberTiles();
+    setWhen(next);
+  };
+
+  const openTile = (item: Item) => {
+    if (isTouch() && peekId !== item.id && item.status !== "processing") {
+      setPeekId(item.id);
+      return;
+    }
+    setPeekId(null);
+    setOpenId(item.id);
+  };
 
   const emptyText = searching
     ? ES.empty.search
@@ -298,14 +374,14 @@ export function Library() {
       <Backdrop />
       <div className="k-app">
         <Sidebar spaces={spaces} view={view} onView={goTo} status={pcStatus(health, now)} now={now} onDevices={desktop ? () => setPanel("devices") : null} />
-        <main className="k-main">
+        <main ref={main} className="k-main">
           <div className="k-phone-only" style={{ alignItems: "center", gap: 10, marginBottom: 14 }}>
             <Mark size={22} />
             <span className="k-wordmark">{ES.appName}</span>
           </div>
           <header className="k-header">
             <div style={{ minWidth: 0 }}>
-              <h1 className="k-title">{title}</h1>
+              <ViewTitle text={title} />
               <p className="k-sub">{view === "all" ? ES.header.allSubtitle : ES.header.count(shown.length)}</p>
               {selectedSpace && (
                 <SpaceActions
@@ -336,25 +412,35 @@ export function Library() {
               activeTag={tag}
               now={now}
               onInbox={() => goTo("inbox")}
-              onTag={setTag}
+              onTag={filterTag}
             />
           )}
 
-          <div className="k-scroller k-phone-only">
-            <button type="button" className="k-pill" aria-pressed={view === "all"} onClick={() => goTo("all")}>
-              {ES.nav.all}
-            </button>
-            <button type="button" className="k-pill" aria-pressed={view === "inbox"} onClick={() => goTo("inbox")}>
-              {ES.nav.inbox} <span className="k-c">{spaces?.inbox_count ?? 0}</span>
-            </button>
-            {known.map((space) => (
-              <button key={space.id} type="button" className="k-pill" aria-pressed={view === space.id} onClick={() => goTo(space.id)}>
-                {space.name} <span className="k-c">{space.item_count}</span>
-              </button>
-            ))}
-          </div>
-
-          <Filters sources={sources} total={shown.length} source={source} onSource={setSource} tag={tag} onTag={setTag} when={when} onWhen={setWhen} />
+          <Filters
+            sources={sources}
+            total={shown.length}
+            source={source}
+            onSource={filterSource}
+            tag={tag}
+            onTag={filterTag}
+            when={when}
+            onWhen={filterWhen}
+            phoneLead={
+              <>
+                <button type="button" className="k-pill" aria-pressed={view === "all"} onClick={() => goTo("all")}>
+                  {ES.nav.all}
+                </button>
+                <button type="button" className="k-pill" aria-pressed={view === "inbox"} onClick={() => goTo("inbox")}>
+                  {ES.nav.inbox} <span className="k-c">{spaces?.inbox_count ?? 0}</span>
+                </button>
+                {known.map((space) => (
+                  <button key={space.id} type="button" className="k-pill" aria-pressed={view === space.id} onClick={() => goTo(space.id)}>
+                    {space.name} <span className="k-c">{space.item_count}</span>
+                  </button>
+                ))}
+              </>
+            }
+          />
 
           <div ref={bento}>
             {visible.length === 0 ? (
@@ -362,7 +448,7 @@ export function Library() {
             ) : (
               <div className="k-bento">
                 {visible.map((item) => (
-                  <Tile key={item.id} item={item} now={now} waiting={waiting(item)} onOpen={(next) => setOpenId(next.id)} />
+                  <Tile key={item.id} item={item} now={now} waiting={waiting(item)} peeked={peekId === item.id} onOpen={openTile} />
                 ))}
               </div>
             )}

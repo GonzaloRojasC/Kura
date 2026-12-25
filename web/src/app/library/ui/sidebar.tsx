@@ -1,16 +1,16 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
 import type { PcStatus, SpaceList } from "@/lib/data";
 import { ES } from "@/lib/i18n/es";
 import { relativeTime } from "@/lib/ui/time";
 
 import { Icon, Mark } from "./icons";
-import { gsap, prefersReducedMotion } from "./motion";
+import { gsap, prefersReducedMotion, useGSAP } from "./motion";
 
-const COLLAPSED = 68;
-const EXPANDED = 248;
+const COLLAPSED = 56;
+const EXPANDED = 216;
 
 interface SidebarProps {
   spaces: SpaceList | null;
@@ -24,6 +24,19 @@ interface SidebarProps {
 
 /** Desktop navigation: icons only, expands on hover. */
 export function Sidebar({ spaces, view, onView, status, now, onDevices }: SidebarProps) {
+  const ref = useRef<HTMLElement>(null);
+  // Slide the highlight to the active item whenever the view or the list of spaces changes.
+  useGSAP(
+    () => {
+      const side = ref.current;
+      const active = side?.querySelector<HTMLElement>('.k-nav[aria-current="page"]');
+      const indicator = side?.querySelector(".k-indicator");
+      if (!active || !indicator) return;
+      gsap.to(indicator, { y: active.offsetTop, opacity: 1, duration: prefersReducedMotion() ? 0 : 0.5, ease: "power3.out" });
+      if (!prefersReducedMotion()) gsap.fromTo(active.querySelector("svg, .k-dot"), { scale: 0.7 }, { scale: 1, duration: 0.5, ease: "back.out(3)" });
+    },
+    { scope: ref, dependencies: [view, spaces?.spaces.length] },
+  );
   const toggle = (side: HTMLElement, open: boolean) => {
     const duration = prefersReducedMotion() ? 0 : 0.3;
     gsap.to(side, { width: open ? EXPANDED : COLLAPSED, duration, ease: "power3.out", overwrite: true });
@@ -56,12 +69,14 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices }: Sideba
 
   return (
     <aside
+      ref={ref}
       className="k-side k-glass"
       onMouseEnter={(event) => toggle(event.currentTarget, true)}
       onMouseLeave={(event) => toggle(event.currentTarget, false)}
       onFocus={(event) => toggle(event.currentTarget, true)}
       onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && toggle(event.currentTarget, false)}
     >
+      <span className="k-indicator" aria-hidden="true" />
       <div className="k-brand">
         <Mark size={24} />
         <span className="k-wordmark k-fade">{ES.appName}</span>

@@ -25,6 +25,7 @@ interface DetailProps {
 /** Everything about one link: side panel on desktop, bottom sheet on the phone. */
 export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, onRetry, onDelete }: DetailProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const { contextSafe } = useGSAP({ scope: ref });
   useGSAP(
     () => {
       if (prefersReducedMotion()) return;
@@ -34,6 +35,13 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
     { scope: ref },
   );
 
+  // Leave the way it came in, then unmount.
+  const close = contextSafe(() => {
+    if (prefersReducedMotion()) return onClose();
+    gsap.to(".k-scrim", { opacity: 0, duration: 0.25 });
+    gsap.to(".k-detail", { ...(isPhoneLayout() ? { yPercent: 100 } : { x: 40, opacity: 0 }), duration: 0.28, ease: "power2.in", onComplete: onClose });
+  });
+
   const title = item.title || hostOf(item.url) || item.url;
   const toggle = (id: string) =>
     onSpaces(item.id, item.space_ids.includes(id) ? item.space_ids.filter((other) => other !== id) : [...item.space_ids, id]);
@@ -42,11 +50,11 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
   };
 
   return (
-    <div ref={ref} onKeyDown={(event) => event.key === "Escape" && onClose()}>
-      <div className="k-scrim" onClick={onClose} />
+    <div ref={ref} onKeyDown={(event) => event.key === "Escape" && close()}>
+      <div className="k-scrim" onClick={close} />
       <div className="k-detail" role="dialog" aria-modal="true" aria-label={title}>
         <span className="k-grab" aria-hidden="true" />
-        <button type="button" className="k-close" onClick={onClose} aria-label={ES.detail.close} autoFocus>
+        <button type="button" className="k-close" onClick={close} aria-label={ES.detail.close} autoFocus>
           <Icon name="close" />
         </button>
         <div className="k-detail-body">

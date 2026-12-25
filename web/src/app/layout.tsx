@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Silkscreen } from "next/font/google";
 import "./globals.css";
 
@@ -22,6 +22,13 @@ const silkscreen = Silkscreen({
 export const metadata: Metadata = {
   title: "Kura",
   description: "Tu biblioteca personal de enlaces compartidos.",
+};
+
+/** Draw behind the phone's status and navigation bars; the layout pads by the safe areas. */
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  themeColor: "#0a0a0a",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
