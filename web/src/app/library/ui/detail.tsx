@@ -45,7 +45,7 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
   // Phone: drag the top of the sheet down to close it.
   const drag = useRef<{ y: number; dy: number } | null>(null);
   const onDragStart = (event: PointerEvent<HTMLDivElement>) => {
-    if (!isPhoneLayout()) return;
+    if (!isPhoneLayout() || (event.target as HTMLElement).closest("button")) return;
     drag.current = { y: event.clientY, dy: 0 };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -74,10 +74,10 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
       <div className="k-detail" role="dialog" aria-modal="true" aria-label={title}>
         <div className="k-sheet-top" onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
           <span className="k-grab" aria-hidden="true" />
+          <button type="button" className="k-close" onClick={close} aria-label={ES.detail.close} autoFocus>
+            <Icon name="close" className="size-[16px]" />
+          </button>
         </div>
-        <button type="button" className="k-close" onClick={close} aria-label={ES.detail.close} autoFocus>
-          <Icon name="close" />
-        </button>
         <div className="k-detail-body">
           {item.thumbnail_url && (
             <div className="k-media">
