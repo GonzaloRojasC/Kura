@@ -122,6 +122,12 @@ more.
 - **Search**: over titles, tags, summaries and content, ignoring accents.
   Searching by meaning comes later with embeddings.
 - **Your PC**: the desktop app shows whether the worker is online, busy or off.
+- **Look**: the interface is in Spanish. Links sit in a bento grid whose tile
+  shape follows the source (wide YouTube videos, tall reels and TikToks, text
+  tiles for articles). Filter by source, frequent tag or time; hover a tile for
+  its details, open it for the summary, spaces and tags. Links without a
+  thumbnail get a generated cover. Animations use GSAP and respect the
+  system's reduced-motion setting.
 
 ## Tests
 
@@ -144,8 +150,9 @@ cd ..\desktop\src-tauri; cargo test
 - Phase 5 (done): an Inbox and your own Spaces, several per link, chosen when
   sharing from the phone.
   [`odd/tasks/phase-5-organization.md`](odd/tasks/phase-5-organization.md)
+- Phase 6 (done): the designed bento UI, animated with GSAP, in Spanish, on
+  desktop and phone. [`odd/tasks/phase-6-designed-ui.md`](odd/tasks/phase-6-designed-ui.md)
 - Next: [`odd/tasks/roadmap-phases-4-9.md`](odd/tasks/roadmap-phases-4-9.md)
-- Phase 6 (next): the designed and animated UI (GSAP), in Spanish.
 - Later: robust capture and vault export, search by meaning, reels/TikTok
   transcription, images, browser extension.
 

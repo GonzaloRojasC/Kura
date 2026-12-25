@@ -20,3 +20,7 @@ Environment (optional, build-time):
 ## Data layer
 
 `src/lib/data/` defines `KuraBackend` (health, list, get, capture, retry, remove, sync, subscribe). `HttpBackend` implements it against the PC API, polling `GET /api/sync?since=<rev>` every 2 s for live updates. `getBackend()` picks the implementation; the Android one (local SQLite + sync) will plug in there.
+
+## Interface
+
+UI copy is Spanish and lives in `src/lib/i18n/` (`es.ts` for the interface, `errors.ts` for every error message), so another language can be added without touching components. The look comes from `src/app/kura.css` (classes start with `k-`): a sidebar on desktop and a bottom tab bar on the phone, both from the same components in `src/app/library/`. Pure helpers in `src/lib/ui/` pick the bento tile shape from the URL, the relative date, the generated cover and the frequent tags; they have unit tests. Motion is GSAP only (`src/app/library/ui/motion.ts`) and stops when the system asks for reduced motion.
