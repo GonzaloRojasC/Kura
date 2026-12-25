@@ -25,7 +25,7 @@ Branch: `main` (trunk-based, push after each verified commit). Delivery: work-un
 
 | ID | Specs | Route | Status | Evidence |
 |---|---|---|---|---|
-| T1 | S1, S3 | inline | pending | |
+| T1 | S1, S3 | inline | done | RED (module missing) then GREEN 10 tests |
 | T2 | S2, S4 | inline | pending | |
 | T3 | S1, S3, S4, S6 | inline | pending | |
 | T4 | S1, S5, S6 | inline | pending | |
