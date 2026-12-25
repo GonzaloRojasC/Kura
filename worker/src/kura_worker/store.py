@@ -122,6 +122,12 @@ create table if not exists space_tombstones (
 );
 create index if not exists space_tombstones_rev_idx on space_tombstones (rev);
 
+create table if not exists item_vectors (
+  item_id text primary key,
+  digest text not null,
+  vector blob not null
+);
+
 create table if not exists token_log (
   id integer primary key,
   at text not null,

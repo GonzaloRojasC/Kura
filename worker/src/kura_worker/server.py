@@ -21,7 +21,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
@@ -47,6 +47,9 @@ from .store import (
 from .thumbs import ThumbnailStore
 from .urls import InvalidUrlError
 from .vault import VaultError, export_vault, import_vault
+
+if TYPE_CHECKING:
+    from .embeddings import VectorIndex
 
 ALLOWED_ORIGINS = [
     "tauri://localhost",
@@ -259,6 +262,7 @@ def create_app(
     lan_addresses: Callable[[], list[str]] = find_lan_addresses,
     thumbs: ThumbnailStore | None = None,
     downloads_dir: Path | None = None,
+    vectors: "VectorIndex | None" = None,
 ) -> Starlette:
     """Builds the API over `store`. Handlers run store calls in the threadpool."""
     name = computer_name or socket.gethostname()
@@ -433,9 +437,9 @@ def create_app(
             space = _valid_uuid(space)
             if space is None:
                 return error("invalid_space", 400)
-        items = await run_in_threadpool(
-            store.list_items, request.query_params.get("q"), limit, space
-        )
+        q = request.query_params.get("q")
+        search = vectors.search if vectors is not None and q and q.strip() else None
+        items = await run_in_threadpool(search or store.list_items, q, limit, space)
         return JSONResponse({"items": items})
 
     async def get_item(request: Request) -> Response:

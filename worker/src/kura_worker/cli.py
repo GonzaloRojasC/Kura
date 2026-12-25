@@ -170,12 +170,17 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
     name = socket.gethostname()
     addresses = lan_addresses if settings.lan else list
     thumbs = ThumbnailStore(settings.data_dir / "thumbs")
+    from .embeddings import FastEmbedder, VectorIndex, VectorRefresher
+
+    vectors = VectorIndex(store, FastEmbedder(settings.data_dir / "models"))
+    refresher = VectorRefresher(vectors)
     app = create_app(
         store,
         port=settings.port,
         computer_name=name,
         lan_addresses=addresses,
         thumbs=thumbs,
+        vectors=vectors,
     )
     sockets = open_sockets(settings.port, settings.lan)
     # No proxy in front: never let a header change who the client appears to be.
@@ -194,6 +199,7 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
         ", ".join(f"{s.getsockname()[0]}:{s.getsockname()[1]}" for s in sockets),
         settings.data_dir,
     )
+    refresher.start()
     announcer = None
     if settings.lan:
         announcer = Announcer(store.pc_id, name, settings.port, lan_addresses)
@@ -201,6 +207,7 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
     try:
         asyncio.run(server.serve(sockets=sockets))
     finally:
+        refresher.close()
         if announcer is not None:
             announcer.close()
         if worker is not None:

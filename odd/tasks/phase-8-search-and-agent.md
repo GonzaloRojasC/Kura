@@ -6,6 +6,7 @@ Branch: `main` (trunk-based, push after each verified commit). Delivery: work-un
 ## Specs
 
 - S1 (roadmap S21) — Embeddings and hybrid search on the PC: "FTS5 words + local multilingual embeddings (`sqlite-vec`), no tokens per search."
+  - Vectors live in a plain SQLite table and are scanned with NumPy (decision L4).
   - Model: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` through fastembed (ONNX, CPU, 384 dims, ~240 MB downloaded once into the Kura data folder).
   - Each processed item gets one vector (title + summary + tags + key points); existing items are backfilled while the queue is idle.
   - Library search merges FTS5 and vector results (reciprocal rank fusion); with no model yet, search falls back to FTS5 alone.
@@ -22,8 +23,8 @@ Branch: `main` (trunk-based, push after each verified commit). Delivery: work-un
 
 | ID | Specs | Route | Status | Commit |
 |---|---|---|---|---|
-| T1 | S4 | inline | pending | |
-| T2 | S1 | inline | pending | |
+| T1 | S4 | inline | done (9 tests RED→GREEN, suite 520) | b862999 |
+| T2 | S1 | inline | done (12 tests RED→GREEN, suite 532) | (this commit) |
 | T3 | S2 | inline | pending | |
 | T4 | S3 | inline | pending | |
 | T5 | S1–S4 | inline | pending (builds, device check, docs) | |
@@ -35,3 +36,6 @@ Route evidence: one sequential feature, each task builds on the previous one (T3
 - L1 (2026-12-25, user): "mira la idea es que se abarque todo el espacio con los paneles, no se muy bien como arreglar eso porque se tienen tamaños predefinidos, prueba ajustarlo, sino continua con lo faltante y pasa a la siguiente fase"
 - L2: Bento packing landed first (30be13d). Phase 8 opened from roadmap S20–S23.
 - L3: Feasibility on this PC: fastembed + sqlite-vec v0.1.9 load under Python 3.12 on Windows; model load ~23 s cold, ~240 MB. Nearest-neighbour checks: aprendizaje-automático ↔ machine-learning 0.877, time-series ↔ series-temporales 0.856, tutorial ↔ tutorial-para-principiantes 0.878, unrelated tags < 0.36. A generic tag and its narrower form score as high as true synonyms, so auto-merge needs a high bar (≥ 0.93) and the 0.80–0.93 band goes to suggestions.
+- L4: T1 landed (b862999): prompt text drops caption timestamps, sound cues and repeated paragraphs; each summary logs provider and tokens in `token_log`; `GET /api/usage` (desktop only) gives totals. RDD assess: medium, under_budget.
+- L5: T2 decision: vectors in a plain `item_vectors` table scanned with NumPy instead of sqlite-vec. sqlite-vec's vec0 is also a full scan in v0.1.x, so it buys nothing at a personal library's size and would need a loadable SQLite extension on every connection; fastembed is the only new dependency.
+- L6: T2 on a copy of the real library (6 links): relevant results scored 0.31–0.55 ("estadística" → Estadística Avanzada 0.55, "cómo programar en la terminal" → Gentle Shell 0.54, "machine learning" → Deep Learning 0.43, IA paper 0.35, Data Science 0.31); unrelated queries topped at 0.25–0.27. Threshold set to 0.30. The model loads in a background thread; until then search uses words only.
