@@ -3,7 +3,16 @@
   "appName": "Kura",
   "webDir": "../web/out",
   "plugins": {
-    "CapacitorHttp": { "enabled": true },
-    "CapacitorSQLite": { "androidIsEncryption": false }
-  }
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "CapacitorSQLite": {
+      "androidIsEncryption": false
+    },
+    "SystemBars": {
+      "style": "DARK",
+      "insetsHandling": "css"
+    }
+  },
+  "backgroundColor": "#0a0a0a"
 }

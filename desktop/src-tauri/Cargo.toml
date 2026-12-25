@@ -17,3 +17,7 @@ tauri = { version = "2", features = [] }
 
 [dev-dependencies]
 tempfile = "3"
+
+# Paints the Windows 11 title bar in the app's background color.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }

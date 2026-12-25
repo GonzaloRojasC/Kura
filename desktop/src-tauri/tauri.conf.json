@@ -17,7 +17,9 @@
         "width": 1100,
         "height": 800,
         "minWidth": 480,
-        "minHeight": 400
+        "minHeight": 400,
+        "theme": "Dark",
+        "backgroundColor": "#0a0a0a"
       }
     ],
     "security": {

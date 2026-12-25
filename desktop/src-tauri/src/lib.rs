@@ -1,4 +1,7 @@
 mod launcher;
+mod titlebar;
+
+use tauri::Manager;
 
 /// Opens the Kura window after making sure kura-server is running.
 pub fn run() {
@@ -10,6 +13,12 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                titlebar::paint(&window);
+            }
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running the Kura window");
 }

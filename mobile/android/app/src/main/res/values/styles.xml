@@ -13,6 +13,12 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- Kura's background behind the status and navigation bars, so they blend with the app. -->
+        <item name="android:windowBackground">@color/kuraBackground</item>
+        <item name="android:statusBarColor">@color/kuraBackground</item>
+        <item name="android:navigationBarColor">@color/kuraBackground</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 
 
