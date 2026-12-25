@@ -6,6 +6,7 @@ import { item } from "./fixtures";
 import { LocalBackend, type LocalBackendOptions } from "./local-backend";
 import { MemoryStore } from "./memory-store";
 import type { Item } from "./types";
+import { ERRORS } from "@/lib/i18n/errors";
 
 interface Reply {
   status: number;
@@ -485,7 +486,7 @@ describe("pairing by QR", () => {
     for (const [reply, code, message] of [
       [() => json({ error: "no_pairing" }, 404), "invalid_code", "no_pairing"],
       [() => json({ error: "too_many_attempts" }, 429), "too_many_attempts", "too_many_attempts"],
-      [() => json({ pc_id: "pc-abc", proof: "00" }), "pairing_failed", "Generate a new QR"],
+      [() => json({ pc_id: "pc-abc", proof: "00" }), "pairing_failed", ERRORS.pcNotVerified],
     ] as const) {
       const nonces = new Set<string>();
       const urls: string[] = [];

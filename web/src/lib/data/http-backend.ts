@@ -13,6 +13,7 @@ import type {
   SpaceList,
   SyncResult,
 } from "./types";
+import { ERRORS } from "@/lib/i18n/errors";
 
 export const POLL_INTERVAL_MS = 2000;
 const DEFAULT_LIMIT = 100;
@@ -163,7 +164,7 @@ export async function pcRequest<T>(
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (cause) {
-    throw new KuraError("network", cause instanceof Error ? cause.message : "Network error");
+    throw new KuraError("network", cause instanceof Error ? cause.message : ERRORS.networkFallback);
   }
 
   if (!response.ok) throw await failure(response);

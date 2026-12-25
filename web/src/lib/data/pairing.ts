@@ -4,6 +4,7 @@
  */
 
 import { KuraError } from "./errors";
+import { ERRORS } from "@/lib/i18n/errors";
 
 export interface PairingQr {
   kura: 1;
@@ -15,7 +16,7 @@ export interface PairingQr {
   key: string;
 }
 
-const NOT_KURA = "This is not a Kura pairing QR.";
+const NOT_KURA = ERRORS.notKuraQr;
 
 export function isIPv4(text: string): boolean {
   const parts = text.split(".");
@@ -31,7 +32,7 @@ export function parsePairingQr(text: string): PairingQr {
   }
   const { kura, pc, name, port, addrs, code, key } = data;
   if (typeof kura === "number" && kura !== 1) {
-    throw new KuraError("invalid_qr", "This QR comes from a different version of Kura. Update both apps.");
+    throw new KuraError("invalid_qr", ERRORS.otherVersionQr);
   }
   const filled = (value: unknown): value is string => typeof value === "string" && value !== "";
   const valid =
@@ -48,7 +49,7 @@ export function parsePairingQr(text: string): PairingQr {
     filled(code);
   if (!valid) throw new KuraError("invalid_qr", NOT_KURA);
   if (!filled(key)) {
-    throw new KuraError("invalid_qr", "This QR comes from an older Kura on the PC. Update the desktop app, then scan a new QR.");
+    throw new KuraError("invalid_qr", ERRORS.olderPcQr);
   }
   return { kura, pc, name, port, addrs: addrs as string[], code, key };
 }

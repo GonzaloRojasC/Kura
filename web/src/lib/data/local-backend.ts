@@ -28,6 +28,7 @@ import type {
   SyncResult,
   Tombstone,
 } from "./types";
+import { ERRORS } from "@/lib/i18n/errors";
 
 const DEFAULT_LIMIT = 100;
 const CAPTURED_FROM = "android";
@@ -38,7 +39,7 @@ const DISCOVER_LIMIT_MS = 6_000;
 /** Errors about the preview alone: the link itself can still be saved. */
 const PREVIEW_ERRORS = new Set(["invalid_title", "invalid_author", "invalid_thumbnail_url"]);
 const SPACES_ERROR = "invalid_space_ids";
-const UNVERIFIED_PC = "That address could not prove it is your paired PC. Scan the QR on your PC again.";
+const UNVERIFIED_PC = ERRORS.unverifiedPc;
 const META = {
   address: "pc_address",
   token: "pc_token",
@@ -142,7 +143,7 @@ export class LocalBackend implements KuraBackend {
   async saveSettings(input: TypedSettings): Promise<void> {
     const address = normalizeAddress(input.address);
     const token = input.token.trim();
-    if (!address || !token) throw new KuraError("not_configured", "A PC address and a device token are both required.");
+    if (!address || !token) throw new KuraError("not_configured", ERRORS.needAddressAndToken);
     const meta: Record<string, string> = { [META.address]: address, [META.token]: token };
     const previous = await this.store.getMeta(META.token);
     // A prefilled address may be stale by now: it is not trusted just for being saved.
@@ -223,15 +224,15 @@ export class LocalBackend implements KuraBackend {
     throw new KuraError(
       "pairing_failed",
       unproven
-        ? "Could not verify the PC. Generate a new QR on the PC and try again."
-        : "Could not reach the PC. Make sure both are on the same Wi-Fi and try again.",
+        ? ERRORS.pcNotVerified
+        : ERRORS.pcUnreachable,
     );
   }
 
   /** Checks the PC answers with these values, without saving them. */
   async testConnection(input: TypedSettings): Promise<Health> {
     const address = normalizeAddress(input.address);
-    if (!address) throw new KuraError("not_configured", "Enter the PC address first.");
+    if (!address) throw new KuraError("not_configured", ERRORS.needAddress);
     const token = input.token.trim();
     // The paired token goes to an address the owner did not type only after a proof.
     if (!input.addressEdited && token === (await this.store.getMeta(META.token))) {
@@ -694,7 +695,7 @@ export class LocalBackend implements KuraBackend {
 
   private async requireSettings(): Promise<PcSettings> {
     const settings = await this.getSettings();
-    if (!settings) throw new KuraError("not_configured", "Set your PC address and device token in Settings first.");
+    if (!settings) throw new KuraError("not_configured", ERRORS.notConfigured);
     return settings;
   }
 

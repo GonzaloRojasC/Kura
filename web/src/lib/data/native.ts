@@ -5,6 +5,7 @@
  */
 
 import type { MdnsDiscover } from "./discovery";
+import { ERRORS } from "@/lib/i18n/errors";
 
 export const discoverServices: MdnsDiscover = async (options) => {
   const { mDNS } = await import("@devioarts/capacitor-mdns");
@@ -24,7 +25,7 @@ export async function deviceName(): Promise<string> {
 export async function scanQr(): Promise<string | null> {
   const { BarcodeFormat, BarcodeScanner } = await import("@capacitor-mlkit/barcode-scanning");
   const { camera } = await BarcodeScanner.requestPermissions();
-  if (camera !== "granted" && camera !== "limited") throw new Error("Allow the camera to scan the pairing QR.");
+  if (camera !== "granted" && camera !== "limited") throw new Error(ERRORS.cameraDenied);
   if (!(await BarcodeScanner.isGoogleBarcodeScannerModuleAvailable()).available) await installScanner();
   try {
     const { barcodes } = await BarcodeScanner.scan({ formats: [BarcodeFormat.QrCode] });
@@ -42,7 +43,7 @@ async function installScanner(): Promise<void> {
   );
   let settle: { done: () => void; fail: () => void };
   const installed = new Promise<void>((resolve, reject) => {
-    settle = { done: resolve, fail: () => reject(new Error("Could not install the QR scanner. Try again.")) };
+    settle = { done: resolve, fail: () => reject(new Error(ERRORS.scannerInstall)) };
   });
   const handle = await BarcodeScanner.addListener("googleBarcodeScannerModuleInstallProgress", ({ state }) => {
     if (state === State.COMPLETED) settle.done();

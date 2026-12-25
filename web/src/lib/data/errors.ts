@@ -1,3 +1,5 @@
+import { ERRORS } from "@/lib/i18n/errors";
+
 export type KuraErrorCode =
   | "invalid_url"
   | "not_found"
@@ -28,7 +30,7 @@ export class KuraError extends Error {
   }
 }
 
-export const NETWORK_MESSAGE = "Can't reach Kura on this PC. Is kura-server running?";
+export const NETWORK_MESSAGE = ERRORS.network;
 
 /** The text to show the owner for any failure. */
 export function describeError(error: unknown): string {
@@ -37,31 +39,31 @@ export function describeError(error: unknown): string {
       case "network":
         return NETWORK_MESSAGE;
       case "invalid_url":
-        return "That doesn't look like a valid link.";
+        return ERRORS.invalidUrl;
       case "not_found":
-        return "That item no longer exists.";
+        return ERRORS.notFound;
       case "not_failed":
-        return "Only failed items can be retried.";
+        return ERRORS.notFailed;
       case "unauthorized":
-        return "Kura on this PC rejected the device token.";
+        return ERRORS.unauthorized;
       case "invalid_name":
-        return "A space name needs 1 to 60 characters.";
+        return ERRORS.invalidName;
       case "space_deleted":
-        return "That space was deleted.";
+        return ERRORS.spaceDeleted;
       case "invalid_space":
-        return "That space is not available. Try again.";
+        return ERRORS.invalidSpace;
       case "not_configured":
-        return "Set your PC address and device token in Settings first.";
+        return ERRORS.notConfigured;
       case "invalid_qr":
       case "pairing_failed":
       case "unverified_pc":
         return error.message;
       case "invalid_code":
-        return "That pairing code has expired or was already used. Generate a new QR on the PC.";
+        return ERRORS.invalidCode;
       case "too_many_attempts":
-        return "Too many pairing attempts. Wait 5 minutes and try again.";
+        return ERRORS.tooManyAttempts;
       default:
-        return `Kura on this PC returned an error${error.status ? ` (${error.status})` : ""}.`;
+        return ERRORS.server(error.status);
     }
   }
   return error instanceof Error ? error.message : String(error);
