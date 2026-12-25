@@ -15,8 +15,8 @@ PC, like Anki. Summaries use your own Claude subscription.
  Android phone (Capacitor app)                 PC
  ┌────────────────────────────┐       ┌──────────────────────────────────┐
  │ Share sheet → capture queue│ sync  │ kura-server                      │
- │ local SQLite copy (no full │◄─────►│  ├─ HTTP API  127.0.0.1:8765     │
- │ text), Sync button         │Tailscale│  │            + Tailscale IP    │
+ │ local SQLite copy with full│◄─────►│  ├─ HTTP API on port 8765 (LAN)  │
+ │ text, auto-sync on Wi-Fi   │ Wi-Fi │  ├─ mDNS: _kura._tcp.local.      │
  └────────────────────────────┘       │  ├─ worker: extract → summarize  │
                                       │  └─ kura.db (SQLite + FTS5)       │
                                       │ Kura desktop app (Tauri window)   │
@@ -34,8 +34,15 @@ PC, like Anki. Summaries use your own Claude subscription.
 next global revision number; a deleted item leaves a tombstone. The phone
 pushes what it queued (captures with ids it made itself, retries, deletes), then
 asks for everything newer than the last revision it saw. Pushing the same queue
-twice changes nothing, so an interrupted sync is safe to repeat. Sync runs when
-the app opens, after a share, and with the **Sync** button.
+twice changes nothing, so an interrupted sync is safe to repeat.
+
+**Connection.** Phone and PC sync when they are on the same Wi-Fi: the PC
+announces itself with mDNS and the phone finds it by its id, even if its IP
+changed. Sync runs when the app opens or comes back to the front, when the
+network returns, every 60 seconds while the app is open, after a share, and with
+the **Sync** button. Before sending its token to the PC it found, the phone asks
+the PC to prove it is the one it paired with. Traffic is plain HTTP, so sync
+only on a Wi-Fi you trust.
 
 **While the PC is off** nothing is processed or synced: the phone keeps showing
 its copy, and new captures wait in its queue until the next sync.
@@ -49,8 +56,6 @@ its copy, and new captures wait in its queue until the next sync.
   Agent SDK on your subscription.
 - Desktop app: Rust (stable, MSVC) and Visual Studio Build Tools (C++).
 - Android app: JDK 21 and Android Studio (Android SDK).
-- [Tailscale](https://tailscale.com/) on the PC and the phone, signed in to the
-  same account.
 
 ## Setup
 
@@ -67,25 +72,27 @@ cd ..\desktop; npm install; npm run build
 After installing, open **Kura** from the Start menu: it starts `kura-server`
 for you, so step 1 is only needed for development.
 
-The library lives in `%LOCALAPPDATA%\Kura` (`kura.db`, the device token and
-`kura-server.log`). Configuration is by environment variables; see
+The library lives in `%LOCALAPPDATA%\Kura` (`kura.db` and `kura-server.log`);
+the installer puts the program in `%LOCALAPPDATA%\Programs\Kura`. Configuration is by environment variables; see
 [`worker/README.md`](worker/README.md#configuration). A `worker/.env` file is
 loaded when present.
 
 ### Pair your phone
 
-1. On the PC, find its Tailscale IP (`tailscale ip -4`, starts with `100.`).
-2. Let `kura-server` listen on it as well: set `KURA_SYNC_HOST=<that IP>` in
-   `worker/.env`, then restart the server (end `kura-server` in Task Manager and
-   open Kura again).
-3. Print the device token: `uv run kura-server token` in `worker/`.
-4. In the Android app's settings, enter `http://<Tailscale IP>:8765` and the
-   token, then **Test connection**.
+1. Put the phone and the PC on the same Wi-Fi.
+2. In the desktop app open **Devices** and choose **Pair a device**: it shows a
+   QR code that works once and for 5 minutes.
+3. In the Android app open settings, tap **Scan QR** and point it at the code.
 
-Requests from the PC itself need no token; requests from anywhere else need it.
-The server never listens on your LAN unless you point `KURA_SYNC_HOST` at it.
-Do not put `tailscale serve` or another proxy in front of it: the server would
-see every request as coming from the PC itself.
+Each phone or tablet gets its own token; **Devices** lists them and **Unpair**
+cuts one off at once. Without the desktop app, `uv run kura-server pair` prints a
+pairing code. The first time the server runs, Windows asks whether Python may use
+the network: allow it on **private networks** only.
+
+Requests from the PC itself need no token; requests from anywhere else need a
+paired device's token. `KURA_LAN=0` keeps the server on the PC only (no LAN, no
+mDNS). Do not put a proxy in front of it: the server would see every request as
+coming from the PC itself.
 
 Building and installing the Android app is described in
 [`mobile/README.md`](mobile/README.md).
@@ -129,8 +136,12 @@ cd ..\desktop\src-tauri; cargo test
 - Phase 1 (done): capture, YouTube and article extraction, summaries, search.
   [`odd/tasks/phase-1-capture.md`](odd/tasks/phase-1-capture.md)
 - Phase 2 (done): optional free models before Claude.
-- Phase 3 (this): local-first, no cloud; desktop and Android apps, Anki-like
+- Phase 3 (done): local-first, no cloud; desktop and Android apps, Anki-like
   sync. [`odd/tasks/phase-3-local-first.md`](odd/tasks/phase-3-local-first.md)
+- Phase 4 (this): QR pairing, several devices, sync on the same Wi-Fi, link
+  previews and full text on the phone.
+  [`odd/tasks/phase-4-connection.md`](odd/tasks/phase-4-connection.md)
+- Next: [`odd/tasks/roadmap-phases-4-9.md`](odd/tasks/roadmap-phases-4-9.md)
 - Later: the designed and animated UI (GSAP), reels/TikTok transcription,
   images, search by meaning, browser extension.
 
