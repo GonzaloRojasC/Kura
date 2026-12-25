@@ -55,6 +55,20 @@ class ThumbnailStore:
         os.replace(partial, target)
         return _version(output)
 
+    def restore(self, item_id: str, data: bytes, target: Path | None = None) -> bool:
+        """Writes a copy from a vault unchanged (so its version still matches), if it is an image."""
+        try:
+            with Image.open(io.BytesIO(data)) as image:
+                image.verify()
+        except Exception:  # noqa: BLE001 - not an image: skip it
+            return False
+        target = target or self.path(item_id)
+        self._folder.mkdir(parents=True, exist_ok=True)
+        partial = target.with_suffix(".part")
+        partial.write_bytes(data)
+        os.replace(partial, target)
+        return True
+
     def version(self, item_id: str) -> str | None:
         target = self.path(item_id)
         return _version(target.read_bytes()) if target.exists() else None

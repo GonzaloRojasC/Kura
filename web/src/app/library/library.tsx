@@ -24,6 +24,7 @@ import { topTags } from "@/lib/ui/tags";
 import { inWindow, type TimeWindow } from "@/lib/ui/time";
 
 import { DeviceList } from "./devices";
+import { VaultActions } from "./vault";
 import { SpaceActions, SpacesList } from "./spaces";
 import { SyncBar } from "./sync-bar";
 import { Backdrop } from "./ui/backdrop";
@@ -556,6 +557,7 @@ export function Library() {
       {panel === "devices" && desktop && (
         <Panel title={ES.devices.title} onClose={closePanel}>
           <DeviceList backend={desktop} />
+          <VaultActions backend={desktop} />
         </Panel>
       )}
       {panel === "spaces" && (

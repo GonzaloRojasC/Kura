@@ -46,6 +46,7 @@ from .store import (
 )
 from .thumbs import ThumbnailStore
 from .urls import InvalidUrlError
+from .vault import VaultError, export_vault, import_vault
 
 ALLOWED_ORIGINS = [
     "tauri://localhost",
@@ -66,6 +67,8 @@ MAX_SPACE_NAME = 60
 SPACE_PUSH_KEYS = ("space_creates", "space_renames", "memberships", "space_deletes")
 # Pairing and hello bodies are tiny and open to the LAN, so cap what they read.
 MAX_PAIR_BODY = 4096
+# A vault with thousands of links and thumbnails stays well below this.
+MAX_VAULT_BODY = 1_000_000_000
 OPEN_POSTS = frozenset({"/api/pair", "/api/pair/hello", "/api/hello"})
 NONCE_LENGTHS = range(16, 129)
 MAX_PREVIEW_TEXT = 500
@@ -255,6 +258,7 @@ def create_app(
     computer_name: str | None = None,
     lan_addresses: Callable[[], list[str]] = find_lan_addresses,
     thumbs: ThumbnailStore | None = None,
+    downloads_dir: Path | None = None,
 ) -> Starlette:
     """Builds the API over `store`. Handlers run store calls in the threadpool."""
     name = computer_name or socket.gethostname()
@@ -577,8 +581,28 @@ def create_app(
             headers={"Cache-Control": "private, max-age=31536000"},
         )
 
+    downloads = downloads_dir or Path.home() / "Downloads"
+
+    async def vault_export(request: Request) -> Response:
+        path = await run_in_threadpool(export_vault, store, thumbs, downloads)
+        return JSONResponse({"path": str(path)})
+
+    async def vault_import(request: Request) -> Response:
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > MAX_VAULT_BODY:
+                return error("too_large", 413)
+        try:
+            result = await run_in_threadpool(import_vault, store, thumbs, bytes(raw))
+        except VaultError as failure:
+            return JSONResponse({"error": "invalid_vault", "message": str(failure)}, status_code=400)
+        return JSONResponse(result)
+
     routes = [
         Route("/api/health", health),
+        Route("/api/vault/export", loopback_only(vault_export), methods=["POST"]),
+        Route("/api/vault/import", loopback_only(vault_import), methods=["POST"]),
         Route("/api/thumbs/{id}", get_thumb, methods=["GET"]),
         Route("/api/pairing/info", loopback_only(pairing_info), methods=["GET"]),
         Route("/api/pairing", loopback_only(create_pairing), methods=["POST"]),

@@ -12,6 +12,7 @@ import type {
   Space,
   SpaceList,
   SyncResult,
+  VaultImport,
 } from "./types";
 import { ERRORS } from "@/lib/i18n/errors";
 
@@ -119,6 +120,27 @@ export class HttpBackend implements KuraBackend {
     await this.request<void>("DELETE", `/api/devices/${encodeURIComponent(id)}`);
   }
 
+  // --- vault (loopback only: the desktop app) ----------------------------
+
+  /** The PC writes the vault zip into its Downloads folder. */
+  exportVault(): Promise<{ path: string }> {
+    return this.request<{ path: string }>("POST", "/api/vault/export");
+  }
+
+  /** Sends a vault file as is; the PC merges it into the library. */
+  async importVault(file: Blob): Promise<VaultImport> {
+    const headers: Record<string, string> = { "content-type": "application/zip" };
+    if (this.token) headers.authorization = `Bearer ${this.token}`;
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}/api/vault/import`, { method: "POST", headers, body: file });
+    } catch (cause) {
+      throw new KuraError("network", cause instanceof Error ? cause.message : ERRORS.networkFallback);
+    }
+    if (!response.ok) throw await failure(response);
+    return (await response.json()) as VaultImport;
+  }
+
   async sync(): Promise<SyncResult> {
     const result = await this.request<SyncResult>("GET", `/api/sync?since=${this.rev}`);
     this.rev = Math.max(this.rev, result.rev);
@@ -197,6 +219,7 @@ async function failure(response: Response): Promise<KuraError> {
     space_deleted: "space_deleted",
     invalid_space: "invalid_space",
     invalid_space_ids: "invalid_space",
+    invalid_vault: "invalid_vault",
   };
   const code = typeof apiError === "string" && Object.hasOwn(named, apiError) ? named[apiError] : response.status === 429 ? "too_many_attempts" : known[response.status];
   if (code) return new KuraError(code, typeof apiError === "string" ? apiError : code, response.status);

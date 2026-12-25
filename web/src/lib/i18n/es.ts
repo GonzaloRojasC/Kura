@@ -127,6 +127,17 @@ export const ES = {
     lastSeen: (when: string | null) => (when ? `visto ${when}` : "nunca visto"),
     unpair: "Desemparejar",
   },
+  vault: {
+    title: "BÓVEDA",
+    hint: "Un solo archivo con tus enlaces, espacios y miniaturas. Guárdalo donde quieras como respaldo.",
+    export: "Exportar bóveda",
+    exporting: "Exportando…",
+    exported: (path: string) => `Guardada en ${path}`,
+    import: "Importar bóveda",
+    importing: "Importando…",
+    imported: (added: number, kept: number) =>
+      `${added === 1 ? "1 enlace nuevo" : `${added} enlaces nuevos`}, ${kept === 1 ? "1 ya estaba" : `${kept} ya estaban`}.`,
+  },
   settings: {
     title: "AJUSTES",
     sync: "Sincronizar",

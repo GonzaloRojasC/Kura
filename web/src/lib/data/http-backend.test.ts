@@ -297,3 +297,34 @@ describe("HttpBackend thumbnails", () => {
     );
   });
 });
+
+describe("HttpBackend vault", () => {
+  it("asks the PC to write the vault file and returns where it went", async () => {
+    const { backend, call } = setup(reply(200, { path: "C:\\Users\\me\\Downloads\\kura-vault-20261225-120000.zip" }));
+
+    const result = await backend.exportVault();
+
+    expect(call().url).toBe("http://pc:8765/api/vault/export");
+    expect(call().init.method).toBe("POST");
+    expect(result.path).toMatch(/kura-vault-.*\.zip$/);
+  });
+
+  it("sends the chosen file as is and returns what was merged", async () => {
+    const { backend, call } = setup(reply(200, { items_added: 3, items_kept: 2, spaces_added: 1 }));
+    const file = new Blob([new Uint8Array([80, 75, 3, 4])], { type: "application/zip" });
+
+    const result = await backend.importVault(file);
+
+    expect(call().url).toBe("http://pc:8765/api/vault/import");
+    expect(call().init.method).toBe("POST");
+    expect(call().headers.get("content-type")).toBe("application/zip");
+    expect(call().init.body).toBe(file);
+    expect(result).toEqual({ items_added: 3, items_kept: 2, spaces_added: 1 });
+  });
+
+  it("reports a file that is not a vault", async () => {
+    const { backend } = setup(reply(400, { error: "invalid_vault", message: "This file is not a Kura vault." }));
+
+    await expect(backend.importVault(new Blob(["junk"]))).rejects.toBeInstanceOf(KuraError);
+  });
+});

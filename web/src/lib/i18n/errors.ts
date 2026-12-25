@@ -10,6 +10,7 @@ export const ERRORS = {
   notFailed: "Solo se pueden reintentar los enlaces que fallaron.",
   unauthorized: "Kura en esta PC rechazó el token del dispositivo.",
   invalidName: "El nombre de un espacio necesita de 1 a 60 caracteres.",
+  invalidVault: "Ese archivo no es una bóveda de Kura.",
   spaceDeleted: "Ese espacio se eliminó.",
   invalidSpace: "Ese espacio no está disponible. Intenta de nuevo.",
   notConfigured: "Primero configura la dirección de tu PC y el token del dispositivo en Ajustes.",

@@ -14,6 +14,7 @@ export type KuraErrorCode =
   | "invalid_name"
   | "space_deleted"
   | "invalid_space"
+  | "invalid_vault"
   | "network"
   | "server";
 
@@ -48,6 +49,8 @@ export function describeError(error: unknown): string {
         return ERRORS.unauthorized;
       case "invalid_name":
         return ERRORS.invalidName;
+      case "invalid_vault":
+        return ERRORS.invalidVault;
       case "space_deleted":
         return ERRORS.spaceDeleted;
       case "invalid_space":

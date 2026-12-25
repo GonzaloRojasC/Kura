@@ -65,6 +65,13 @@ export interface PairingCode {
   qr: string;
 }
 
+/** What importing a vault file merged into the library. */
+export interface VaultImport {
+  items_added: number;
+  items_kept: number;
+  spaces_added: number;
+}
+
 export interface PairedDevice {
   id: string;
   name: string;
