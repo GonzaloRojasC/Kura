@@ -373,6 +373,7 @@ const QR = JSON.stringify({
   port: 8765,
   addrs: ["192.168.1.2", "192.168.1.3", "192.168.1.4"],
   code: "c0de",
+  key: "qr-key",
 });
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -386,6 +387,18 @@ function helloReply(url: string, init: RequestInit | undefined, token: string, p
   return json({ pc_id: pcId, proof: createHmac("sha256", key).update(message).digest("hex") });
 }
 
+/** What kura-server answers to `/api/pair/hello`, computed apart from the code under test. */
+function pairHelloReply(url: string, init: RequestInit | undefined, key = "qr-key", signedFor?: string) {
+  const { nonce } = JSON.parse(String(init?.body)) as { nonce: string };
+  const { hostname, port } = new URL(url);
+  const message = `${nonce}:pc-abc:${signedFor ?? `${hostname}:${port || 80}`}`;
+  return json({ pc_id: "pc-abc", proof: createHmac("sha256", key).update(message).digest("hex") });
+}
+
+/** A PC that proves itself for the QR and answers `/api/pair` with `reply`. */
+const pairingPc = (reply: () => Response) => async (url: string, init?: RequestInit) =>
+  url.endsWith("/api/pair/hello") ? pairHelloReply(url, init) : reply();
+
 describe("pairing by QR", () => {
   const paired = { device_id: "d1", token: "fresh", pc_id: "pc-abc", name: "Desk" };
 
@@ -395,6 +408,7 @@ describe("pairing by QR", () => {
       fetch: async (url, init) => {
         calls.push({ url, auth: new Headers(init?.headers).get("authorization"), body: JSON.parse(String(init?.body)) });
         if (url.includes("192.168.1.2")) throw new TypeError("no route");
+        if (url.endsWith("/api/pair/hello")) return pairHelloReply(url, init);
         if (url.includes("192.168.1.3")) return json({ ...paired, pc_id: "someone-else" }, 201);
         return json(paired, 201);
       },
@@ -404,9 +418,14 @@ describe("pairing by QR", () => {
     expect(await backend.pairWithQr(QR, "Pixel 8")).toEqual({ id: "pc-abc", name: "Desk" });
 
     expect(calls.map((c) => c.url)).toEqual(
-      [2, 3, 4].map((n) => `http://192.168.1.${n}:8765/api/pair`),
+      ["2:8765/api/pair/hello", "3:8765/api/pair/hello", "3:8765/api/pair", "4:8765/api/pair/hello", "4:8765/api/pair"].map(
+        (end) => `http://192.168.1.${end}`,
+      ),
     );
-    expect(calls[0]).toMatchObject({ auth: null, body: { code: "c0de", device_name: "Pixel 8" } });
+    expect(calls.every((c) => c.auth === null)).toBe(true);
+    expect(calls[2].body).toEqual({ code: "c0de", device_name: "Pixel 8" });
+    // The key stays on the phone.
+    expect(JSON.stringify(calls)).not.toContain("qr-key");
     expect(await backend.getSettings()).toEqual({ address: "http://192.168.1.4:8765", token: "fresh" });
     expect(await backend.getPairedPc()).toEqual({ id: "pc-abc", name: "Desk" });
     expect(await store.getMeta("pc_port")).toBe("8765");
@@ -419,10 +438,10 @@ describe("pairing by QR", () => {
       [400, "invalid_code", "invalid_code"],
       [429, "too_many_attempts", "too_many_attempts"],
     ] as const) {
-      const fetch = vi.fn(async () => json({ error }, status));
+      const fetch = vi.fn(pairingPc(() => json({ error }, status)));
       const { backend } = setup(false, { fetch });
       await expect(backend.pairWithQr(QR, "x")).rejects.toMatchObject({ code });
-      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(2);
       expect(await backend.getSettings()).toBeNull();
     }
   });
@@ -438,8 +457,55 @@ describe("pairing by QR", () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  it.each([
+    ["signed with another key", (url: string, init?: RequestInit) => pairHelloReply(url, init, "guess")],
+    ["relayed from the real PC", (url: string, init?: RequestInit) => pairHelloReply(url, init, "qr-key", "192.168.1.4:8765")],
+    ["bound to another port", (url: string, init?: RequestInit) => pairHelloReply(url, init, "qr-key", "192.168.1.2:9000")],
+    ["from another PC", () => json({ pc_id: "someone-else", proof: "00" })],
+    ["a refusal", () => json({ error: "too_many_attempts" }, 429)],
+    ["no pairing", () => json({ error: "no_pairing" }, 404)],
+  ])("never posts the code to an address whose proof is %s", async (_name, impostor) => {
+    const posted: string[] = [];
+    const { backend } = setup(false, {
+      fetch: async (url, init) => {
+        if (url.endsWith("/api/pair/hello")) {
+          return url.includes("192.168.1.4") ? pairHelloReply(url, init) : impostor(url, init);
+        }
+        posted.push(url);
+        return json(paired, 201);
+      },
+    });
+
+    await backend.pairWithQr(QR, "x");
+
+    expect(posted).toEqual(["http://192.168.1.4:8765/api/pair"]);
+  });
+
+  it("sends a fresh nonce each time and says why no address could be trusted", async () => {
+    for (const [reply, code, message] of [
+      [() => json({ error: "no_pairing" }, 404), "invalid_code", "no_pairing"],
+      [() => json({ error: "too_many_attempts" }, 429), "too_many_attempts", "too_many_attempts"],
+      [() => json({ pc_id: "pc-abc", proof: "00" }), "pairing_failed", "Generate a new QR"],
+    ] as const) {
+      const nonces = new Set<string>();
+      const urls: string[] = [];
+      const { backend } = setup(false, {
+        fetch: async (url, init) => {
+          urls.push(new URL(url).pathname);
+          nonces.add((JSON.parse(String(init?.body)) as { nonce: string }).nonce);
+          return reply();
+        },
+      });
+
+      await expect(backend.pairWithQr(QR, "x")).rejects.toMatchObject({ code, message: expect.stringContaining(message) });
+      expect(urls).toEqual(Array(3).fill("/api/pair/hello"));
+      expect(nonces.size).toBe(3);
+      expect(await backend.getSettings()).toBeNull();
+    }
+  });
+
   it("forgets the paired PC when a different token is typed by hand, not when only the address changes", async () => {
-    const { store, backend } = setup(false, { fetch: async () => json(paired, 201) });
+    const { store, backend } = setup(false, { fetch: pairingPc(() => json(paired, 201)) });
     await backend.pairWithQr(QR, "x");
     await backend.saveSettings({ address: "192.168.1.50", token: "fresh" });
     expect(await backend.getPairedPc()).toMatchObject({ id: "pc-abc" });
@@ -707,6 +773,7 @@ describe("checking the PC before sending the token", () => {
     const { store, backend } = setup(false, {
       fetch: async (url, init) => {
         calls.push({ url, auth: new Headers(init?.headers).get("authorization"), body: undefined });
+        if (url.endsWith("/api/pair/hello")) return pairHelloReply(url, init);
         if (url.endsWith("/api/pair")) return json({ device_id: "d9", token: "fresh", pc_id: "pc-abc" }, 201);
         if (url.endsWith("/api/hello")) return helloReply(url, init, "fresh");
         return pc.fetch(url, init);
@@ -718,7 +785,12 @@ describe("checking the PC before sending the token", () => {
     await backend.sync();
 
     expect(await store.getMeta("pc_device_id")).toBe("d9");
-    expect(calls.map((c) => new URL(c.url).pathname).slice(0, 3)).toEqual(["/api/pair", "/api/hello", "/api/sync"]);
+    expect(calls.map((c) => new URL(c.url).pathname).slice(0, 4)).toEqual([
+      "/api/pair/hello",
+      "/api/pair",
+      "/api/hello",
+      "/api/sync",
+    ]);
     await backend.saveSettings({ address: "192.168.1.2", token: "another" });
     expect(await store.getMeta("pc_device_id")).toBe("");
   });

@@ -108,9 +108,11 @@ create table if not exists devices (
 );
 
 -- At most one row: a new code replaces the previous one, redeeming deletes it.
+-- `key` goes only into the QR, so the PC can prove itself before it gets the code.
 create table if not exists pairing_codes (
   code text primary key,
-  expires_at text not null
+  expires_at text not null,
+  key text
 );
 
 create virtual table if not exists items_fts using fts5(
@@ -190,6 +192,7 @@ class Store:
         self._conn.execute("pragma synchronous = normal")
         self._conn.execute("pragma foreign_keys = on")
         self._conn.executescript(SCHEMA)
+        self._add_pairing_key_column()
         self._conn.execute(
             "insert or ignore into meta (key, value) values ('pc_id', ?)",
             (uuid.uuid4().hex,),
@@ -201,6 +204,13 @@ class Store:
 
     def now(self) -> str:
         return iso(self.clock())
+
+    def _add_pairing_key_column(self) -> None:
+        """For libraries whose pairing table predates the QR's key."""
+        with self.write() as conn:
+            columns = conn.execute("pragma table_info(pairing_codes)").fetchall()
+            if "key" not in {column["name"] for column in columns}:
+                conn.execute("alter table pairing_codes add column key text")
 
     # -- plumbing -----------------------------------------------------------
 
@@ -475,17 +485,26 @@ class Store:
                 "select value from meta where key = 'pc_id'"
             ).fetchone()[0]
 
-    def create_pairing_code(self) -> tuple[str, str]:
-        """A single-use code and when it expires; it replaces any unused one."""
+    def create_pairing_code(self) -> tuple[str, str, str]:
+        """A single-use code, when it expires and its key; replaces any unused one."""
         code = secrets.token_urlsafe(16)
+        key = secrets.token_urlsafe(32)
         expires_at = iso(self.clock() + PAIRING_LIFETIME)
         with self.write() as conn:
             conn.execute("delete from pairing_codes")
             conn.execute(
-                "insert into pairing_codes (code, expires_at) values (?, ?)",
-                (code, expires_at),
+                "insert into pairing_codes (code, expires_at, key) values (?, ?, ?)",
+                (code, expires_at, key),
             )
-        return code, expires_at
+        return code, expires_at, key
+
+    def pairing_key(self) -> str | None:
+        """The key of the unused, unexpired code, if there is one."""
+        with self.read() as conn:
+            row = conn.execute(
+                "select key from pairing_codes where expires_at > ?", (self.now(),)
+            ).fetchone()
+        return row["key"] if row else None
 
     def redeem_pairing_code(
         self, code: str, device_name: str

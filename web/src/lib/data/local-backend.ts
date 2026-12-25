@@ -9,7 +9,7 @@
 
 import { KuraError } from "./errors";
 import { pcRequest, type FetchLike } from "./http-backend";
-import { isPairedPc } from "./identity";
+import { isPairedPc, isPairingPc } from "./identity";
 import type { LocalStore, QueueEntry, StoreCommit } from "./local-store";
 import { parsePairingQr } from "./pairing";
 import { normalizeAddress, type PcSettings } from "./pc-settings";
@@ -145,12 +145,29 @@ export class LocalBackend implements KuraBackend {
     return id ? { id, name: name ?? "" } : null;
   }
 
-  /** Exchanges the QR's one-time code for this device's own token, trying each address in turn. */
+  /**
+   * Exchanges the QR's one-time code for this device's own token, trying each
+   * address in turn. An address gets the code only after proving it is the PC.
+   */
   async pairWithQr(text: string, deviceName: string): Promise<{ id: string; name: string }> {
     const qr = parsePairingQr(text);
+    // Why addresses were passed over; unproven replies never stop the search.
+    let blocked: unknown;
+    let expired: unknown;
+    let unproven = false;
     for (const host of qr.addrs) {
       const address = `http://${host}:${qr.port}`;
       let reply: PairResponse;
+      try {
+        if (!(await isPairingPc(this.limited(PAIR_TIMEOUT_MS), address, qr))) {
+          unproven = true;
+          continue;
+        }
+      } catch (error) {
+        if (error instanceof KuraError && error.code === "too_many_attempts") blocked = error;
+        if (error instanceof KuraError && error.code === "not_found" && error.message === "no_pairing") expired = error;
+        continue;
+      }
       try {
         reply = await pcRequest<PairResponse>(
           this.limited(PAIR_TIMEOUT_MS),
@@ -180,7 +197,14 @@ export class LocalBackend implements KuraBackend {
       await this.store.commit({ meta });
       return { id: qr.pc, name };
     }
-    throw new KuraError("pairing_failed", "Could not reach the PC. Make sure both are on the same Wi-Fi and try again.");
+    if (blocked) throw blocked;
+    if (expired) throw new KuraError("invalid_code", "no_pairing", 404);
+    throw new KuraError(
+      "pairing_failed",
+      unproven
+        ? "Could not verify the PC. Generate a new QR on the PC and try again."
+        : "Could not reach the PC. Make sure both are on the same Wi-Fi and try again.",
+    );
   }
 
   /** Checks the PC answers with these values, without saving them. */

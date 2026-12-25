@@ -39,6 +39,34 @@ describe("parsePreview", () => {
   });
 });
 
+describe("only the head, in linear time", () => {
+  const tag = (title: string) => `<meta property="og:title" content="${title}">`;
+
+  it("ignores what follows </head> or the first 64 KiB", () => {
+    const after = `<head></HEAD>${tag("Body")}`;
+    const far = `${" ".repeat(64 * 1024)}${tag("Far")}`;
+    for (const html of [after, far]) expect(parsePreview(html, "https://x.test/")).toEqual(EMPTY);
+    expect(parsePreview(`<head>${tag("Head")}</head>${tag("Body")}`, "https://x.test/").title).toBe("Head");
+  });
+
+  it("reads loosely written tags", () => {
+    const html = `<META\n  CONTENT = Bare\n  property = "og:title" /><meta name=author content='A "B"'/>`;
+    expect(parsePreview(html, "https://x.test/")).toMatchObject({ title: "Bare", author: 'A "B"' });
+  });
+
+  it.each([
+    ["unterminated openings", "<meta ".repeat(11_000)],
+    ["unterminated quotes", '<meta a="'.repeat(7_300)],
+    ["a huge attribute name", `<meta ${"a".repeat(60 * 1024)}>`],
+    ["huge whitespace", `<meta a${" ".repeat(60 * 1024)}>`],
+    ["ampersands in a value", `<meta property="og:title" content="${"&a".repeat(30_000)}">`],
+  ])("stays fast with %s", (_name, html) => {
+    const started = performance.now();
+    parsePreview(html.slice(0, 64 * 1024), "https://x.test/");
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+});
+
 describe("text the PC can store", () => {
   it("never clips a title into half a character", () => {
     const html = `<meta property="og:title" content="${"a".repeat(499)}\u{1F600}">`;

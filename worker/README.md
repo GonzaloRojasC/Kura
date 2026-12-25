@@ -56,9 +56,11 @@ Browser pages from origins other than the Kura apps (Tauri, Capacitor,
 loopback name (DNS rebinding). The contract is in
 `odd/tasks/phase-4-connection.md`:
 
-- `POST /api/pair` `{code, device_name}` and `POST /api/hello` are the only routes
-  open to other computers without a token. Five wrong pairing codes block that
-  address for 5 minutes.
+- `POST /api/pair/hello` `{nonce}` answers `{pc_id, proof}`, signed with the `key`
+  in the QR, so the phone checks an address before posting the code to it.
+- `POST /api/pair` `{code, device_name}`, `POST /api/pair/hello` and
+  `POST /api/hello` are the only routes open to other computers without a token.
+  Five wrong pairing codes block that address for 5 minutes.
 - `POST /api/hello` `{device_id, nonce}` (nonce of 16 to 128 characters) answers
   `{pc_id, proof}`, where `proof` is the hex HMAC-SHA256 of `nonce:pc_id:host:port` (the PC's address for that connection, so a relayed proof fails) keyed
   with the SHA-256 of that device's token. A phone checks it before sending its

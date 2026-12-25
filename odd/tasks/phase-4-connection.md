@@ -19,7 +19,8 @@ From `odd/tasks/roadmap-phases-4-9.md` S1–S7 (user's words quoted there):
 ## API contract changes
 
 - `GET /api/pairing/info` (loopback only) → `{pc_id, name, port, addresses: [ipv4...]}`.
-- `POST /api/pairing` (loopback only) → 201 `{code, expires_at, qr}` where `qr` is the JSON string encoded in the QR: `{"kura":1,"pc":"<pc_id>","name":"<name>","port":8765,"addrs":["192.168.x.y"],"code":"<code>"}`. A new code replaces the previous unused one.
+- `POST /api/pairing` (loopback only) → 201 `{code, expires_at, qr}` where `qr` is the JSON string encoded in the QR: `{"kura":1,"pc":"<pc_id>","name":"<name>","port":8765,"addrs":["192.168.x.y"],"code":"<code>","key":"<key>"}`. `key` is a random url-safe secret (256 bits) created with the pairing code, stored with it, expiring and invalidated with it; neither side sends it over the network. The phone rejects a QR without `key` and asks to update the desktop app.
+- `POST /api/pair/hello` (any address, no token; body capped like `/api/pair`) body `{nonce}` (16–128 chars) → 200 `{pc_id, proof}`, proof = hex HMAC-SHA256(key = the current pairing `key` as UTF-8 bytes, message = `nonce:pc_id:host:port`, host/port as in `/api/hello`); 404 `{error:"no_pairing"}` without an unexpired code; 400 `invalid_body`; 413 `too_large`; 429 `too_many_attempts` after 5 requests from one address within 5 minutes (counted apart from `/api/pair` failures, cleared by a successful pairing). The phone posts the pairing code to a QR address only after this proof and `pc_id` verify for the exact host:port it dialed. A new code replaces the previous unused one.
 - `POST /api/pair` (any address, no token) body `{code, device_name}` → 201 `{device_id, token, pc_id, name}`; 400 `{error:"invalid_code"}` if unknown, used or expired. Rate limited: after 5 failed attempts from one address, 429 `{error:"too_many_attempts"}` for 5 minutes.
 - `GET /api/devices` (loopback only) → `{devices: [{id, name, created_at, last_seen_at}]}`.
 - `DELETE /api/devices/{id}` (loopback only) → 204; 404 `{error:"not_found"}`.
@@ -38,7 +39,7 @@ From `odd/tasks/roadmap-phases-4-9.md` S1–S7 (user's words quoted there):
 | T3 | S7 | inline (desktop config) | done (generated installer.nsi includes the hook; RDD medium, under_budget) | 3f43390 |
 | T4 | S4 docs, all | inline: READMEs, device check on the phone | docs done; device check pending | 8699796 |
 | T5 | S8 + review advisories | delegated (context backstop), worker + web | done; verifier blockers B1–B3 fixed and rechecked PASS; RDD approved | f76b198, 4789d87 |
-| T6 | review advisories R1-001 (QR code sent to an unverified address), R1-002 (preview regex backtracking) | delegated | pending | |
+| T6 | review advisories R1-001 (QR code sent to an unverified address), R1-002 (preview regex backtracking) | delegated | done; verification pending | |
 
 Route evidence: T1 and T2 are independent units of several hundred lines with disjoint surfaces, launched together against the contract above; the parent context is past the long-session backstop. Risk: item 2 (auth, tokens, pairing, LAN exposure) → independent verifier after T1/T2, RDD assess per commit.
 
@@ -51,3 +52,4 @@ Route evidence: T1 and T2 are independent units of several hundred lines with di
 - L5 (2026-12-25): T2 128 web tests, lint, tsc, build, `npm run sync`, `assembleDebug` OK. mDNS via `@devioarts/capacitor-mdns@0.2.0` (peer core ^8). Writer flagged that discovery + plain HTTP lets a spoofer get the token → S8/T5.
 - L6 (2026-12-25): T5 writer: `nonce:pc_id` alone can be relayed by an impostor to the real PC's `/api/hello`. Contract amended to bind the proof to the dialed address (`nonce:pc_id:host:port`). ARP spoofing on plain HTTP stays out of scope (trusted Wi-Fi).
 - L7 (2026-12-25): verifier on 1f50179+f76b198: B1 cached proof reused after the address moved, B2 stale prefilled form skipped hello, B3 surrogate-clipped preview made the phone drop the capture. Fixed in 4789d87 (hello before every token use, `addressEdited` flag, code-point clipping, rejected captures kept or resent without preview, legacy device tracked by id); recheck PASS; worker 373, web 154. RDD (risk, reliability) approved and acknowledged; advisories R1-001 (the QR code is posted to each QR address before any identity check), R1-002 (preview regexes can backtrack on hostile HTML), R3-001..R3-005 minor. APK and installer built.
+- L8 (2026-12-25): T6: QR `key` + `POST /api/pair/hello` so the code only goes to a verified PC; preview parses only the head (≤64 Ki chars) with a linear scanner (pathological inputs were 0.6–1.7 s, now under 200 ms). Worker 389, web 169. A new phone app needs the updated desktop app (QR without `key` is refused).

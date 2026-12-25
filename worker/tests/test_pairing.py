@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import sqlite3
 
 import pytest
@@ -92,7 +93,12 @@ def test_creating_a_pairing_code_returns_the_qr_payload(pc, store):
     assert response.status_code == 201
     body = response.json()
     assert body["expires_at"] == "2026-01-01T12:05:00.000000Z"
-    assert json.loads(body["qr"]) == {
+    qr = json.loads(body["qr"])
+    key = qr.pop("key")
+    # 128 bits or more, url-safe.
+    assert re.fullmatch(r"[A-Za-z0-9_-]{22,}", key)
+    assert set(body) == {"code", "expires_at", "qr"}
+    assert qr == {
         "kura": 1,
         "pc": store.pc_id,
         "name": "DESK",
@@ -519,6 +525,142 @@ def test_a_foreign_page_on_loopback_cannot_say_hello(app):
     response = page.post("/api/hello", json={}, headers={"Origin": "http://evil.test"})
 
     assert response.status_code == 403
+
+
+# -- pair hello -------------------------------------------------------------
+
+
+def new_key(pc):
+    return json.loads(pc.post("/api/pairing").json()["qr"])["key"]
+
+
+def pair_hello(client, nonce=NONCE):
+    return client.post("/api/pair/hello", json={"nonce": nonce})
+
+
+def pairing_proof(key, nonce, pc_id, address):
+    message = f"{nonce}:{pc_id}:{address}".encode()
+    return hmac.new(key.encode(), message, "sha256").hexdigest()
+
+
+@pytest.mark.parametrize("nonce", ["n" * 16, NONCE, "n" * 128])
+def test_pair_hello_proves_the_pc_with_the_key_from_the_qr(pc, phone, store, nonce):
+    key = new_key(pc)
+
+    response = pair_hello(phone, nonce)
+
+    proof = pairing_proof(key, nonce, store.pc_id, "testserver:80")
+    assert response.status_code == 200
+    assert response.json() == {"pc_id": store.pc_id, "proof": proof}
+
+
+def test_pair_hello_signs_the_local_address_not_the_host_header(app, pc, store):
+    key = new_key(pc)
+    dialed = TestClient(app, base_url="http://192.168.1.5:8765", client=PHONE)
+
+    response = dialed.post(
+        "/api/pair/hello", json={"nonce": NONCE}, headers={"Host": "192.168.1.66:1"}
+    )
+
+    assert response.json()["proof"] == pairing_proof(
+        key, NONCE, store.pc_id, "192.168.1.5:8765"
+    )
+
+
+def assert_no_pairing(response):
+    assert (response.status_code, response.json()) == (404, {"error": "no_pairing"})
+
+
+def test_pair_hello_needs_a_live_code(pc, phone, clock):
+    assert_no_pairing(pair_hello(phone))
+    code = new_code(pc)
+    assert phone.post("/api/pair", json={"code": code}).status_code == 201
+    assert_no_pairing(pair_hello(phone))
+    new_code(pc)
+    clock.advance(seconds=299)
+    assert pair_hello(phone).status_code == 200
+    clock.advance(seconds=1)
+    assert_no_pairing(pair_hello(phone))
+
+
+def test_a_new_code_replaces_the_pairing_key(pc, phone, store):
+    old = new_key(pc)
+    new = new_key(pc)
+
+    proof = pair_hello(phone).json()["proof"]
+
+    assert old != new
+    assert proof == pairing_proof(new, NONCE, store.pc_id, "testserver:80")
+    assert proof != pairing_proof(old, NONCE, store.pc_id, "testserver:80")
+
+
+def test_pair_hello_is_rate_limited_without_blocking_pairing(app, pc, phone, clock):
+    code = new_code(pc)
+    for _ in range(5):
+        assert pair_hello(phone).status_code == 200
+
+    blocked = pair_hello(phone)
+
+    assert (blocked.status_code, blocked.json()) == (
+        429,
+        {"error": "too_many_attempts"},
+    )
+    other = TestClient(app, client=("192.168.1.99", 1))
+    assert pair_hello(other).status_code == 200
+    assert phone.post("/api/pair", json={"code": code}).status_code == 201
+    # A successful pairing forgets the address.
+    new_code(pc)
+    assert pair_hello(phone).status_code == 200
+    for _ in range(4):
+        pair_hello(phone)
+    assert pair_hello(phone).status_code == 429
+    clock.advance(minutes=5)
+    new_code(pc)
+    assert pair_hello(phone).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"[]",
+        b"{}",
+        b'{"nonce": 1234567890123456}',
+        b'{"nonce": "' + b"n" * 15 + b'"}',
+        b'{"nonce": "' + b"n" * 129 + b'"}',
+        b'{"nonce": "' + b"n" * 16 + b'\\ud800"}',
+    ],
+)
+def test_pair_hello_refuses_a_bad_body(pc, phone, body):
+    new_code(pc)
+
+    response = phone.post("/api/pair/hello", content=body)
+
+    assert (response.status_code, response.json()) == (400, {"error": "invalid_body"})
+
+
+def test_pair_hello_refuses_an_oversized_body_and_other_methods(phone):
+    assert phone.post("/api/pair/hello", content=b" " * 4097).status_code == 413
+    assert phone.get("/api/pair/hello").status_code == 401
+
+
+def test_an_existing_pairing_table_gains_the_key(tmp_path):
+    store = Store(tmp_path / "old.db")
+    with store.write() as conn:
+        conn.execute("drop table pairing_codes")
+        conn.execute(
+            "create table pairing_codes"
+            " (code text primary key, expires_at text not null)"
+        )
+    store.close()
+
+    upgraded = Store(tmp_path / "old.db")
+
+    code, _, key = upgraded.create_pairing_code()
+    assert upgraded.pairing_key() == key
+    assert upgraded.redeem_pairing_code(code, "Pixel")
+    assert upgraded.pairing_key() is None
+    upgraded.close()
 
 
 # -- advisories -------------------------------------------------------------

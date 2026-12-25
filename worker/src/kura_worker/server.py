@@ -2,8 +2,9 @@
 
 Requests from the loopback address need no token; any other request needs
 `Authorization: Bearer <device token>` of a paired device, except `POST /api/pair`,
-which trades a one-time pairing code for that token, and `POST /api/hello`, where
-the PC proves who it is before a phone sends its token. Managing pairing and devices
+which trades a one-time pairing code for that token, and `POST /api/hello` and
+`POST /api/pair/hello`, where the PC proves who it is before a phone sends its token
+or pairing code. Managing pairing and devices
 is loopback only. The contract is in odd/tasks/phase-4-connection.md. Browsers add an `Origin` header to
 cross-site requests, so a loopback request from a page that is not one of our
 apps is refused: a random web page cannot drive the API through the user's
@@ -54,7 +55,7 @@ PAIRING_BLOCK = timedelta(minutes=5)
 MAX_DEVICE_NAME = 100
 # Pairing and hello bodies are tiny and open to the LAN, so cap what they read.
 MAX_PAIR_BODY = 4096
-OPEN_POSTS = frozenset({"/api/pair", "/api/hello"})
+OPEN_POSTS = frozenset({"/api/pair", "/api/pair/hello", "/api/hello"})
 NONCE_LENGTHS = range(16, 129)
 MAX_PREVIEW_TEXT = 500
 # A cut address is a broken one, and image CDN links are long: over this, drop it.
@@ -74,7 +75,7 @@ def pairing_payload(
     store: Store, name: str, port: int, addresses: list[str]
 ) -> dict[str, str]:
     """A new pairing code and the JSON string the QR carries."""
-    code, expires_at = store.create_pairing_code()
+    code, expires_at, key = store.create_pairing_code()
     qr = {
         "kura": 1,
         "pc": store.pc_id,
@@ -82,6 +83,7 @@ def pairing_payload(
         "port": port,
         "addrs": addresses,
         "code": code,
+        "key": key,
     }
     return {
         "code": code,
@@ -199,6 +201,15 @@ def local_address(scope: Scope) -> str | None:
     return f"{host.removeprefix('::ffff:')}:{port}"
 
 
+def is_nonce(value: object) -> bool:
+    return is_text(value) and len(value) in NONCE_LENGTHS
+
+
+def sign_address(key: bytes, nonce: str, pc_id: str, address: str) -> str:
+    """The proof of both hellos: this PC, for this nonce, at this address."""
+    return hmac.new(key, f"{nonce}:{pc_id}:{address}".encode(), "sha256").hexdigest()
+
+
 class PairingLimiter:
     """Blocks an address for a while after too many wrong pairing codes.
 
@@ -236,6 +247,8 @@ def create_app(
     """Builds the API over `store`. Handlers run store calls in the threadpool."""
     name = computer_name or socket.gethostname()
     limiter = PairingLimiter(store.clock)
+    # Its own count, so asking for proofs never uses up the code attempts.
+    hello_limiter = PairingLimiter(store.clock)
 
     def error(code: str, status: int) -> JSONResponse:
         return JSONResponse({"error": code}, status_code=status)
@@ -309,6 +322,7 @@ def create_app(
         if paired is None:
             return error("invalid_code", 400)
         limiter.forget(address)
+        hello_limiter.forget(address)
         device_id, token = paired
         return JSONResponse(
             {
@@ -320,6 +334,24 @@ def create_app(
             status_code=201,
         )
 
+    async def pair_hello(request: Request) -> Response:
+        client = request.client.host if request.client else ""
+        if not hello_limiter.allow(client):
+            return error("too_many_attempts", 429)
+        body = await small_body_of(request)
+        if body is False:
+            return error("too_large", 413)
+        nonce = (body or {}).get("nonce")
+        address = local_address(request.scope)
+        if address is None or not is_nonce(nonce):
+            return error("invalid_body", 400)
+        key = await run_in_threadpool(store.pairing_key)
+        if key is None:
+            return error("no_pairing", 404)
+        pc_id = store.pc_id
+        proof = sign_address(key.encode(), nonce, pc_id, address)
+        return JSONResponse({"pc_id": pc_id, "proof": proof})
+
     async def hello(request: Request) -> Response:
         body = await small_body_of(request)
         if body is False:
@@ -327,20 +359,13 @@ def create_app(
         body = body or {}
         device_id, nonce = body.get("device_id"), body.get("nonce")
         address = local_address(request.scope)
-        if (
-            address is None
-            or not is_text(device_id)
-            or not is_text(nonce)
-            or len(nonce) not in NONCE_LENGTHS
-        ):
+        if address is None or not is_text(device_id) or not is_nonce(nonce):
             return error("invalid_body", 400)
         token_hash = await run_in_threadpool(store.device_token_hash, device_id)
         if token_hash is None:
             return error("unknown_device", 404)
         pc_id = store.pc_id
-        proof = hmac.new(
-            bytes.fromhex(token_hash), f"{nonce}:{pc_id}:{address}".encode(), "sha256"
-        ).hexdigest()
+        proof = sign_address(bytes.fromhex(token_hash), nonce, pc_id, address)
         return JSONResponse({"pc_id": pc_id, "proof": proof})
 
     async def list_devices(request: Request) -> Response:
@@ -448,6 +473,7 @@ def create_app(
         Route("/api/pairing/info", loopback_only(pairing_info), methods=["GET"]),
         Route("/api/pairing", loopback_only(create_pairing), methods=["POST"]),
         Route("/api/pair", pair, methods=["POST"]),
+        Route("/api/pair/hello", pair_hello, methods=["POST"]),
         Route("/api/hello", hello, methods=["POST"]),
         Route("/api/devices", loopback_only(list_devices), methods=["GET"]),
         Route("/api/devices/{id}", loopback_only(revoke_device), methods=["DELETE"]),

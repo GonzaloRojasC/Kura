@@ -1,4 +1,7 @@
-/** The QR the desktop shows: where the PC is, and a one-time code. Never a token. */
+/**
+ * The QR the desktop shows: where the PC is, a one-time code, and the key the PC
+ * proves itself with before it gets that code. Never a token.
+ */
 
 import { KuraError } from "./errors";
 
@@ -9,6 +12,7 @@ export interface PairingQr {
   port: number;
   addrs: string[];
   code: string;
+  key: string;
 }
 
 const NOT_KURA = "This is not a Kura pairing QR.";
@@ -25,7 +29,7 @@ export function parsePairingQr(text: string): PairingQr {
   } catch {
     throw new KuraError("invalid_qr", NOT_KURA);
   }
-  const { kura, pc, name, port, addrs, code } = data;
+  const { kura, pc, name, port, addrs, code, key } = data;
   if (typeof kura === "number" && kura !== 1) {
     throw new KuraError("invalid_qr", "This QR comes from a different version of Kura. Update both apps.");
   }
@@ -43,5 +47,8 @@ export function parsePairingQr(text: string): PairingQr {
     addrs.every((address) => typeof address === "string" && isIPv4(address)) &&
     filled(code);
   if (!valid) throw new KuraError("invalid_qr", NOT_KURA);
-  return { kura, pc, name, port, addrs: addrs as string[], code };
+  if (!filled(key)) {
+    throw new KuraError("invalid_qr", "This QR comes from an older Kura on the PC. Update the desktop app, then scan a new QR.");
+  }
+  return { kura, pc, name, port, addrs: addrs as string[], code, key };
 }
