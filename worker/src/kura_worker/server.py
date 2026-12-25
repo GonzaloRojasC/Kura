@@ -50,6 +50,8 @@ LEGACY_DEVICE_NAME = "Legacy device"
 MAX_FAILED_PAIRINGS = 5
 PAIRING_BLOCK = timedelta(minutes=5)
 MAX_DEVICE_NAME = 100
+# Pairing bodies are tiny; this one route is open to the LAN, so cap what it reads.
+MAX_PAIR_BODY = 4096
 MAX_PREVIEW_TEXT = 500
 # A cut address is a broken one, and image CDN links are long: over this, drop it.
 MAX_THUMBNAIL_URL = 2048
@@ -170,6 +172,17 @@ class AuthMiddleware:
         return await run_in_threadpool(self.store.verify_token, value.strip())
 
 
+def is_text(value: object) -> bool:
+    """A string that can be stored: JSON allows lone surrogates, UTF-8 does not."""
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 class PairingLimiter:
     """Blocks an address for a while after too many wrong pairing codes.
 
@@ -214,7 +227,20 @@ def create_app(
     async def body_of(request: Request) -> dict[str, Any] | None:
         try:
             body = await request.json()
-        except ValueError:
+        except (ValueError, RecursionError):
+            return None
+        return body if isinstance(body, dict) else None
+
+    async def small_body_of(request: Request) -> dict[str, Any] | None | bool:
+        """Like `body_of`, but stops reading past MAX_PAIR_BODY bytes (False)."""
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > MAX_PAIR_BODY:
+                return False
+        try:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):
             return None
         return body if isinstance(body, dict) else None
 
@@ -250,14 +276,17 @@ def create_app(
         address = request.client.host if request.client else ""
         if not limiter.allow(address):
             return error("too_many_attempts", 429)
-        body = await body_of(request) or {}
+        body = await small_body_of(request)
+        if body is False:
+            return error("too_large", 413)
+        body = body or {}
         code = body.get("code")
         device_name = body.get("device_name")
-        if device_name is not None and not isinstance(device_name, str):
+        if device_name is not None and not is_text(device_name):
             return error("invalid_body", 400)
         device_name = (device_name or "").strip()[:MAX_DEVICE_NAME] or "Unnamed device"
         paired = None
-        if isinstance(code, str):
+        if is_text(code):
             paired = await run_in_threadpool(
                 store.redeem_pairing_code, code, device_name
             )

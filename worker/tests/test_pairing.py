@@ -348,3 +348,47 @@ def test_an_oversized_thumbnail_address_is_dropped_not_cut(pc, store):
     push(pc, thumbnail_url="https://img.example/" + "a" * 3000)
 
     assert store.get_item(UUID_A)["thumbnail_url"] is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b'{"code":"\\ud800"}', b"[" * 4_000],
+    ids=["lone-surrogate", "deep-nesting"],
+)
+def test_a_malformed_pair_body_is_refused_not_crashed(app, raw):
+    phone = TestClient(app, client=PHONE, raise_server_exceptions=False)
+    answer = phone.post("/api/pair", content=raw)
+    assert answer.status_code == 400
+    assert answer.json() == {"error": "invalid_code"}
+
+
+def test_a_device_name_that_is_not_valid_text_is_refused(pc, app, store):
+    phone = TestClient(app, client=PHONE, raise_server_exceptions=False)
+    raw = (
+        json.dumps({"code": new_code(pc)}).encode()[:-1]
+        + b', "device_name": "\\ud800"}'
+    )
+    answer = phone.post("/api/pair", content=raw)
+    assert answer.status_code == 400
+    assert answer.json() == {"error": "invalid_body"}
+    assert store.list_devices() == []
+
+
+def test_an_oversized_pair_body_is_refused_before_it_is_read(app):
+    phone = TestClient(app, client=PHONE, raise_server_exceptions=False)
+    answer = phone.post("/api/pair", content=b"x" * 100_000)
+    assert answer.status_code == 413
+    assert answer.json() == {"error": "too_large"}
+
+
+def test_a_wrong_token_does_not_take_the_write_lock(store):
+    calls = []
+    real_write = store.write
+
+    def spy():
+        calls.append(1)
+        return real_write()
+
+    store.write = spy
+    assert store.verify_token("not-a-device-token") is False
+    assert calls == []

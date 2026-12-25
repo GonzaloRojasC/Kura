@@ -522,17 +522,23 @@ class Store:
         if not token:
             return False
         digest = _hash(token)
-        with self.write() as conn:
-            for row in conn.execute(
+        # Look up with a read first, so a wrong token never takes the write lock.
+        with self.read() as conn:
+            rows = conn.execute(
                 "select id, token_hash from devices where revoked_at is null"
-            ).fetchall():
-                if hmac.compare_digest(row["token_hash"], digest):
-                    conn.execute(
-                        "update devices set last_seen_at = ? where id = ?",
-                        (self.now(), row["id"]),
-                    )
-                    return True
-        return False
+            ).fetchall()
+        device_id = None
+        for row in rows:
+            if hmac.compare_digest(row["token_hash"], digest):
+                device_id = row["id"]
+        if device_id is None:
+            return False
+        with self.write() as conn:
+            seen = conn.execute(
+                "update devices set last_seen_at = ? where id = ? and revoked_at is null",
+                (self.now(), device_id),
+            )
+            return seen.rowcount == 1
 
     def list_devices(self) -> list[dict[str, Any]]:
         with self.read() as conn:
