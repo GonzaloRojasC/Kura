@@ -1,18 +1,22 @@
 """The PC's HTTP API (see the API contract in odd/tasks/phase-3-local-first.md).
 
 Requests from the loopback address need no token; any other request needs
-`Authorization: Bearer <device token>`. Browsers add an `Origin` header to
+`Authorization: Bearer <device token>` of a paired device, except `POST /api/pair`,
+which trades a one-time pairing code for that token. Managing pairing and devices
+is loopback only. The contract is in odd/tasks/phase-4-connection.md. Browsers add an `Origin` header to
 cross-site requests, so a loopback request from a page that is not one of our
 apps is refused: a random web page cannot drive the API through the user's
 browser.
 """
 
-import hmac
 import ipaddress
+import json
 import os
 import secrets
+import socket
 import uuid
-from datetime import UTC, datetime
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +30,9 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__
-from .store import ItemNotFoundError, NotFailedError, Store
+from .config import DEFAULT_PORT
+from .discovery import lan_addresses as find_lan_addresses
+from .store import PREVIEW_COLUMNS, ItemNotFoundError, NotFailedError, Store
 from .urls import InvalidUrlError
 
 ALLOWED_ORIGINS = [
@@ -40,10 +46,46 @@ ALLOWED_ORIGINS = [
 ]
 CAPTURE_ORIGINS = frozenset({"desktop", "android", "ios", "extension", "web"})
 TOKEN_FILE = "token"
+LEGACY_DEVICE_NAME = "Legacy device"
+MAX_FAILED_PAIRINGS = 5
+PAIRING_BLOCK = timedelta(minutes=5)
+MAX_DEVICE_NAME = 100
+MAX_PREVIEW_TEXT = 500
+# A cut address is a broken one, and image CDN links are long: over this, drop it.
+MAX_THUMBNAIL_URL = 2048
+
+
+def import_legacy_token(store: Store, data_dir: Path) -> None:
+    """Keeps a phone paired with the old single token file working."""
+    path = data_dir / TOKEN_FILE
+    if path.exists():
+        store.ensure_device(
+            LEGACY_DEVICE_NAME, path.read_text(encoding="utf-8").strip()
+        )
+
+
+def pairing_payload(
+    store: Store, name: str, port: int, addresses: list[str]
+) -> dict[str, str]:
+    """A new pairing code and the JSON string the QR carries."""
+    code, expires_at = store.create_pairing_code()
+    qr = {
+        "kura": 1,
+        "pc": store.pc_id,
+        "name": name,
+        "port": port,
+        "addrs": addresses,
+        "code": code,
+    }
+    return {
+        "code": code,
+        "expires_at": expires_at,
+        "qr": json.dumps(qr, separators=(",", ":"), ensure_ascii=False),
+    }
 
 
 def load_or_create_token(data_dir: Path) -> str:
-    """The device token, created on first use in a file only the owner may read."""
+    """The legacy token, created on first use in a file only the owner may read."""
     path = data_dir / TOKEN_FILE
     if path.exists():
         token = path.read_text(encoding="utf-8").strip()
@@ -86,9 +128,9 @@ def is_loopback(host: str | None) -> bool:
 
 
 class AuthMiddleware:
-    def __init__(self, app: ASGIApp, token: str) -> None:
+    def __init__(self, app: ASGIApp, store: Store) -> None:
         self.app = app
-        self.token = token
+        self.store = store
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -98,7 +140,7 @@ class AuthMiddleware:
             k.decode("latin-1").lower(): v.decode("latin-1")
             for k, v in scope["headers"]
         }
-        if self._has_token(headers.get("authorization", "")):
+        if await self._has_token(headers.get("authorization", "")):
             await self.app(scope, receive, send)
             return
         client = scope.get("client")
@@ -114,21 +156,57 @@ class AuthMiddleware:
                 await self.app(scope, receive, send)
                 return
             response = JSONResponse({"error": "forbidden_origin"}, status_code=403)
+        elif scope["method"] == "POST" and scope["path"] == "/api/pair":
+            await self.app(scope, receive, send)
+            return
         else:
             response = JSONResponse({"error": "unauthorized"}, status_code=401)
         await response(scope, receive, send)
 
-    def _has_token(self, header: str) -> bool:
+    async def _has_token(self, header: str) -> bool:
         scheme, _, value = header.partition(" ")
-        if not self.token:
+        if scheme.lower() != "bearer":
             return False
-        return scheme.lower() == "bearer" and hmac.compare_digest(
-            value.strip().encode(), self.token.encode()
-        )
+        return await run_in_threadpool(self.store.verify_token, value.strip())
 
 
-def create_app(store: Store, token: str) -> Starlette:
+class PairingLimiter:
+    """Blocks an address for a while after too many wrong pairing codes.
+
+    An attempt counts as soon as it starts, so parallel guesses cannot slip past;
+    a right code forgets the address.
+    """
+
+    def __init__(self, clock: Callable[[], datetime]) -> None:
+        self._clock = clock
+        # address -> (attempts, when they are forgotten)
+        self._attempts: dict[str, tuple[int, datetime]] = {}
+
+    def allow(self, address: str) -> bool:
+        now = self._clock()
+        self._attempts = {a: v for a, v in self._attempts.items() if v[1] > now}
+        count, until = self._attempts.get(address, (0, now + PAIRING_BLOCK))
+        if count >= MAX_FAILED_PAIRINGS:
+            return False
+        if count + 1 == MAX_FAILED_PAIRINGS:
+            until = now + PAIRING_BLOCK
+        self._attempts[address] = (count + 1, until)
+        return True
+
+    def forget(self, address: str) -> None:
+        self._attempts.pop(address, None)
+
+
+def create_app(
+    store: Store,
+    *,
+    port: int = DEFAULT_PORT,
+    computer_name: str | None = None,
+    lan_addresses: Callable[[], list[str]] = find_lan_addresses,
+) -> Starlette:
     """Builds the API over `store`. Handlers run store calls in the threadpool."""
+    name = computer_name or socket.gethostname()
+    limiter = PairingLimiter(store.clock)
 
     def error(code: str, status: int) -> JSONResponse:
         return JSONResponse({"error": code}, status_code=status)
@@ -139,6 +217,72 @@ def create_app(store: Store, token: str) -> Starlette:
         except ValueError:
             return None
         return body if isinstance(body, dict) else None
+
+    def loopback_only(
+        handler: Callable[[Request], Awaitable[Response]],
+    ) -> Callable[[Request], Awaitable[Response]]:
+        async def guarded(request: Request) -> Response:
+            client = request.client
+            if client is None or not is_loopback(client.host):
+                return error("loopback_only", 403)
+            return await handler(request)
+
+        return guarded
+
+    async def pairing_info(request: Request) -> Response:
+        addresses = await run_in_threadpool(lan_addresses)
+        return JSONResponse(
+            {
+                "pc_id": store.pc_id,
+                "name": name,
+                "port": port,
+                "addresses": addresses,
+            }
+        )
+
+    async def create_pairing(request: Request) -> Response:
+        payload = await run_in_threadpool(
+            lambda: pairing_payload(store, name, port, lan_addresses())
+        )
+        return JSONResponse(payload, status_code=201)
+
+    async def pair(request: Request) -> Response:
+        address = request.client.host if request.client else ""
+        if not limiter.allow(address):
+            return error("too_many_attempts", 429)
+        body = await body_of(request) or {}
+        code = body.get("code")
+        device_name = body.get("device_name")
+        if device_name is not None and not isinstance(device_name, str):
+            return error("invalid_body", 400)
+        device_name = (device_name or "").strip()[:MAX_DEVICE_NAME] or "Unnamed device"
+        paired = None
+        if isinstance(code, str):
+            paired = await run_in_threadpool(
+                store.redeem_pairing_code, code, device_name
+            )
+        if paired is None:
+            return error("invalid_code", 400)
+        limiter.forget(address)
+        device_id, token = paired
+        return JSONResponse(
+            {
+                "device_id": device_id,
+                "token": token,
+                "pc_id": store.pc_id,
+                "name": name,
+            },
+            status_code=201,
+        )
+
+    async def list_devices(request: Request) -> Response:
+        devices = await run_in_threadpool(store.list_devices)
+        return JSONResponse({"devices": devices})
+
+    async def revoke_device(request: Request) -> Response:
+        if not await run_in_threadpool(store.revoke_device, request.path_params["id"]):
+            return error("not_found", 404)
+        return Response(status_code=204)
 
     async def health(request: Request) -> Response:
         worker = await run_in_threadpool(store.worker_status)
@@ -155,6 +299,7 @@ def create_app(store: Store, token: str) -> Starlette:
                     body["url"],
                     body.get("captured_from") or "web",
                     item_id=_uuid(body.get("id")),
+                    preview=_preview(body),
                 )
             )
         except InvalidUrlError:
@@ -203,7 +348,10 @@ def create_app(store: Store, token: str) -> Starlette:
             return error("invalid_since", 400)
         if since < 0:
             return error("invalid_since", 400)
-        rev, items, deleted = await run_in_threadpool(store.changes_since, since)
+        content = request.query_params.get("content") == "1"
+        rev, items, deleted = await run_in_threadpool(
+            lambda: store.changes_since(since, content=content)
+        )
         return JSONResponse({"rev": rev, "items": items, "deleted": deleted})
 
     async def push(request: Request) -> Response:
@@ -229,6 +377,11 @@ def create_app(store: Store, token: str) -> Starlette:
 
     routes = [
         Route("/api/health", health),
+        Route("/api/pairing/info", loopback_only(pairing_info), methods=["GET"]),
+        Route("/api/pairing", loopback_only(create_pairing), methods=["POST"]),
+        Route("/api/pair", pair, methods=["POST"]),
+        Route("/api/devices", loopback_only(list_devices), methods=["GET"]),
+        Route("/api/devices/{id}", loopback_only(revoke_device), methods=["DELETE"]),
         Route("/api/items", create_item, methods=["POST"]),
         Route("/api/items", list_items, methods=["GET"]),
         Route("/api/items/{id}", get_item, methods=["GET"]),
@@ -245,7 +398,7 @@ def create_app(store: Store, token: str) -> Starlette:
             allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
         ),
-        Middleware(AuthMiddleware, token=token),
+        Middleware(AuthMiddleware, store=store),
     ]
     return Starlette(routes=routes, middleware=middleware)
 
@@ -266,7 +419,25 @@ def _check_capture(body: dict[str, Any]) -> str | None:
         return "invalid_captured_from"
     if not isinstance(body.get("url"), str):
         return "invalid_url"
+    for field in PREVIEW_COLUMNS:
+        if body.get(field) is not None and not isinstance(body[field], str):
+            return f"invalid_{field}"
     return None
+
+
+def _preview(body: dict[str, Any]) -> dict[str, str | None]:
+    """The link preview a client sent, trimmed; call after `_check_capture`."""
+    title, author, thumbnail = (
+        (body.get(field) or "").strip() for field in PREVIEW_COLUMNS
+    )
+    web = thumbnail.lower().startswith(("http://", "https://"))
+    return {
+        "title": title[:MAX_PREVIEW_TEXT] or None,
+        "author": author[:MAX_PREVIEW_TEXT] or None,
+        "thumbnail_url": thumbnail
+        if web and len(thumbnail) <= MAX_THUMBNAIL_URL
+        else None,
+    }
 
 
 def _apply_push(
@@ -311,6 +482,7 @@ def _apply_capture(store: Store, entry: dict[str, Any]) -> dict[str, Any]:
             entry.get("captured_from") or "web",
             item_id=item_id,
             created_at=_parse_time(entry.get("captured_at")),
+            preview=_preview(entry),
         )
     except InvalidUrlError:
         return {**failure, "error": "invalid_url"}

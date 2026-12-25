@@ -8,17 +8,24 @@ safer than a connection per thread. Reads take the lock too.
 Revision: `meta.rev` is a global counter. Every insert, update or delete of an
 item takes the next value and stamps the row (a delete stamps its tombstone), so
 a client that kept the last `rev` it saw can ask for everything newer.
+
+Devices: each paired phone has its own token; only its SHA-256 is kept. Unpairing
+marks the row revoked instead of deleting it, so an old token is never imported
+again. Device changes do not touch `rev`.
 """
 
+import hashlib
+import hmac
 import json
 import re
+import secrets
 import sqlite3
 import threading
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +97,21 @@ create index if not exists tombstones_rev_idx on tombstones (rev);
 create table if not exists meta (key text primary key, value text not null);
 insert or ignore into meta (key, value) values ('rev', '0');
 
+create table if not exists devices (
+  id text primary key,
+  name text not null,
+  token_hash text not null unique,
+  created_at text not null,
+  last_seen_at text,
+  revoked_at text
+);
+
+-- At most one row: a new code replaces the previous one, redeeming deletes it.
+create table if not exists pairing_codes (
+  code text primary key,
+  expires_at text not null
+);
+
 create virtual table if not exists items_fts using fts5(
   item_id unindexed, title, summary, tags, content_md,
   tokenize = 'unicode61 remove_diacritics 2'
@@ -104,6 +126,10 @@ ITEM_COLUMNS = (
 )
 
 MAX_LIMIT = 500
+PAIRING_LIFETIME = timedelta(minutes=5)
+
+# What a client may know about a link before the worker processes it.
+PREVIEW_COLUMNS = ("title", "author", "thumbnail_url")
 
 
 class ItemNotFoundError(LookupError):
@@ -161,6 +187,10 @@ class Store:
         self._conn.execute("pragma synchronous = normal")
         self._conn.execute("pragma foreign_keys = on")
         self._conn.executescript(SCHEMA)
+        self._conn.execute(
+            "insert or ignore into meta (key, value) values ('pc_id', ?)",
+            (uuid.uuid4().hex,),
+        )
 
     def close(self) -> None:
         with self._lock:
@@ -227,11 +257,13 @@ class Store:
         *,
         item_id: str | None = None,
         created_at: datetime | None = None,
+        preview: dict[str, str | None] | None = None,
     ) -> CaptureResult:
         """Saves a link and queues its job, or returns the item already saved.
 
         Raises InvalidUrlError. An item is the same when it has the canonical URL
-        or the id the client chose, so replaying a capture is harmless.
+        or the id the client chose, so replaying a capture is harmless. A preview
+        only fills what is still empty on an item that has not been processed.
         """
         normalized = normalize_url(url)
         with self.write() as conn:
@@ -240,7 +272,8 @@ class Store:
                 (normalized.canonical_url, item_id),
             ).fetchone()
             if existing is not None:
-                return CaptureResult(item_from_row(existing), True)
+                self._fill_preview(conn, existing["id"], preview)
+                return CaptureResult(self._item(conn, existing["id"]), True)
             new_id = item_id or str(uuid.uuid4())
             now = self.now()
             stamp = iso(created_at) if created_at else now
@@ -260,9 +293,43 @@ class Store:
                 ),
             )
             conn.execute("delete from tombstones where id = ?", (new_id,))
+            self._fill_preview(conn, new_id, preview, rev=rev)
             self.reindex(conn, new_id)
             self.enqueue(conn, new_id)
             return CaptureResult(self._item(conn, new_id), False)
+
+    def _fill_preview(
+        self,
+        conn: sqlite3.Connection,
+        item_id: str,
+        preview: dict[str, str | None] | None,
+        *,
+        rev: int | None = None,
+    ) -> None:
+        """Sets the empty preview columns of an unprocessed item.
+
+        `rev` is the one already taken for a new item; otherwise the change takes
+        the next one, and nothing changes when there is nothing to fill.
+        """
+        row = conn.execute(
+            "select title, author, thumbnail_url, processed_at from items where id = ?",
+            (item_id,),
+        ).fetchone()
+        if row["processed_at"] is not None:
+            return
+        filled = {
+            name: value
+            for name in PREVIEW_COLUMNS
+            if (value := clean((preview or {}).get(name))) and not row[name]
+        }
+        if not filled:
+            return
+        assignments = ", ".join(f"{name} = ?" for name in filled)
+        conn.execute(
+            f"update items set {assignments}, updated_at = ?, rev = ? where id = ?",
+            (*filled.values(), self.now(), rev or self.next_rev(conn), item_id),
+        )
+        self.reindex(conn, item_id)
 
     def enqueue(self, conn: sqlite3.Connection, item_id: str) -> None:
         now = self.now()
@@ -370,15 +437,19 @@ class Store:
             )
 
     def changes_since(
-        self, since: int
+        self, since: int, *, content: bool = False
     ) -> tuple[int, list[dict[str, Any]], list[dict[str, Any]]]:
-        """The current rev, items changed after `since`, and ids deleted after it."""
+        """The current rev, items changed after `since`, and ids deleted after it.
+
+        `content` adds each item's full text (`content_md`).
+        """
+        columns = f"{ITEM_COLUMNS}, content_md" if content else ITEM_COLUMNS
         with self.read() as conn:
             rev = self.rev
             items = [
                 item_from_row(r)
                 for r in conn.execute(
-                    f"select {ITEM_COLUMNS} from items where rev > ? order by rev",
+                    f"select {columns} from items where rev > ? order by rev",
                     (since,),
                 )
             ]
@@ -390,6 +461,97 @@ class Store:
                 )
             ]
             return rev, items, deleted
+
+    # -- pairing and devices ------------------------------------------------
+
+    @property
+    def pc_id(self) -> str:
+        """Random, made once per library; how a phone recognizes this PC."""
+        with self.read() as conn:
+            return conn.execute(
+                "select value from meta where key = 'pc_id'"
+            ).fetchone()[0]
+
+    def create_pairing_code(self) -> tuple[str, str]:
+        """A single-use code and when it expires; it replaces any unused one."""
+        code = secrets.token_urlsafe(16)
+        expires_at = iso(self.clock() + PAIRING_LIFETIME)
+        with self.write() as conn:
+            conn.execute("delete from pairing_codes")
+            conn.execute(
+                "insert into pairing_codes (code, expires_at) values (?, ?)",
+                (code, expires_at),
+            )
+        return code, expires_at
+
+    def redeem_pairing_code(
+        self, code: str, device_name: str
+    ) -> tuple[str, str] | None:
+        """The new device's id and token (shown only here), or None for a bad code."""
+        with self.write() as conn:
+            used = conn.execute(
+                "delete from pairing_codes where code = ? and expires_at > ?",
+                (code, self.now()),
+            )
+            if used.rowcount == 0:
+                return None
+            token = secrets.token_urlsafe(32)
+            return self._add_device(conn, device_name, _hash(token)), token
+
+    def ensure_device(self, name: str, token: str) -> None:
+        """Registers a known token once; a revoked one stays revoked."""
+        if not token:
+            return
+        digest = _hash(token)
+        with self.write() as conn:
+            if not conn.execute(
+                "select 1 from devices where token_hash = ?", (digest,)
+            ).fetchone():
+                self._add_device(conn, name, digest)
+
+    def _add_device(self, conn: sqlite3.Connection, name: str, digest: str) -> str:
+        device_id = str(uuid.uuid4())
+        conn.execute(
+            "insert into devices (id, name, token_hash, created_at) values (?, ?, ?, ?)",
+            (device_id, clean(name), digest, self.now()),
+        )
+        return device_id
+
+    def verify_token(self, token: str) -> bool:
+        """Whether a paired device has this token; records that it was seen."""
+        if not token:
+            return False
+        digest = _hash(token)
+        with self.write() as conn:
+            for row in conn.execute(
+                "select id, token_hash from devices where revoked_at is null"
+            ).fetchall():
+                if hmac.compare_digest(row["token_hash"], digest):
+                    conn.execute(
+                        "update devices set last_seen_at = ? where id = ?",
+                        (self.now(), row["id"]),
+                    )
+                    return True
+        return False
+
+    def list_devices(self) -> list[dict[str, Any]]:
+        with self.read() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    "select id, name, created_at, last_seen_at from devices"
+                    " where revoked_at is null order by created_at, rowid"
+                )
+            ]
+
+    def revoke_device(self, device_id: str) -> bool:
+        """Unpairs a device; its token stops working. False if unknown."""
+        with self.write() as conn:
+            revoked = conn.execute(
+                "update devices set revoked_at = ? where id = ? and revoked_at is null",
+                (self.now(), device_id),
+            )
+            return revoked.rowcount > 0
 
     # -- worker status ------------------------------------------------------
 
@@ -462,6 +624,10 @@ class Store:
             if unfinished:
                 self.enqueue(conn, item_id)
             return True
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def _prefixed(alias: str) -> str:

@@ -12,7 +12,7 @@ from datetime import timedelta
 from typing import Literal
 
 from .extract import Extraction
-from .store import Store, clean, iso
+from .store import PREVIEW_COLUMNS, Store, clean, iso
 
 LEASE = timedelta(minutes=15)
 BACKOFF_BASE = timedelta(seconds=30)
@@ -121,6 +121,8 @@ class JobQueue:
         """Writes the extraction onto the job's item, only while the job is ours.
 
         Running it again overwrites the same columns, so a retried job is safe.
+        A title, author or thumbnail the extraction did not find keeps the preview
+        the client sent with the link.
         """
         import json
 
@@ -137,10 +139,10 @@ class JobQueue:
             metadata = {**json.loads(item["metadata"]), **clean(e.metadata)}
             language = e.language or (s.language if s is not None else None)
             columns: dict[str, object] = {
-                "title": clean(e.title),
-                "author": clean(e.author),
+                "title": clean(e.title) or None,
+                "author": clean(e.author) or None,
                 "published_at": iso(e.published_at) if e.published_at else None,
-                "thumbnail_url": clean(e.thumbnail_url),
+                "thumbnail_url": clean(e.thumbnail_url) or None,
                 "content_md": clean(e.content_md),
                 "language": clean(language),
                 "metadata": json.dumps(metadata),
@@ -152,7 +154,12 @@ class JobQueue:
                     "tags": json.dumps(clean(list(s.tags))),
                     "content_type": s.content_type,
                 }
-            assignments = ", ".join(f"{name} = ?" for name in columns)
+            assignments = ", ".join(
+                f"{name} = coalesce(?, {name})"
+                if name in PREVIEW_COLUMNS
+                else f"{name} = ?"
+                for name in columns
+            )
             conn.execute(
                 f"update items set {assignments}, updated_at = ?, rev = ? where id = ?",
                 (*columns.values(), store.now(), store.next_rev(conn), job["item_id"]),

@@ -2,13 +2,16 @@
 
 Python program that runs on your PC. One process keeps your library in a SQLite
 file, runs the worker (extracts content, writes summaries and tags) and serves
-the HTTP API that the desktop and Android apps use.
+the HTTP API that the desktop and Android apps use. Phones and tablets pair with
+a one-time code and sync over the home Wi-Fi.
 
 ```bash
 uv sync
 uv run kura-server                 # API + worker; Ctrl+C to stop
 uv run kura-server run --no-worker # API only
-uv run kura-server token           # prints the device token (to pair the phone)
+uv run kura-server pair            # one-time pairing code and the QR text
+uv run kura-server devices         # paired devices
+uv run kura-server token           # prints the legacy token (older app versions)
 uv run kura-server import-supabase # copies the old Supabase library (see below)
 uv run kura-server --version
 uv run pytest                      # no network, no Claude calls
@@ -20,9 +23,9 @@ uv run pytest                      # no network, no Claude calls
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KURA_DATA_DIR` | `%LOCALAPPDATA%\Kura` (Windows), `~/.local/share/kura` | Holds `kura.db` (WAL) and `token` |
-| `KURA_PORT` | `8765` | API port on `127.0.0.1` |
-| `KURA_SYNC_HOST` | unset | Extra address to listen on, such as the PC's Tailscale IP |
+| `KURA_DATA_DIR` | `%LOCALAPPDATA%\Kura` (Windows), `~/.local/share/kura` | Holds `kura.db` (WAL) and the legacy `token` |
+| `KURA_PORT` | `8765` | API port |
+| `KURA_LAN` | on | `0` listens on `127.0.0.1` only and turns mDNS off |
 | `KURA_WORKER_ID` | computer name | Name shown in the worker status |
 | `KURA_POLL_INTERVAL` / `KURA_HEARTBEAT_INTERVAL` / `KURA_JOB_TIMEOUT` | 5 / 30 / 600 s | Worker timings |
 | `KURA_LLM_*` | unset | Optional free model tried before Claude (below) |
@@ -30,17 +33,34 @@ uv run pytest                      # no network, no Claude calls
 
 ## API and sync
 
-Loopback requests (`127.0.0.1`) need no token. Any other request needs
-`Authorization: Bearer <token>`; the token is created on first start in the data
-directory and printed by `kura-server token`. Browser pages from origins other
-than the Kura apps (Tauri, Capacitor, `localhost`) are refused, and so are loopback
-requests whose `Host` is not a loopback name (DNS rebinding). The contract is in
-`odd/tasks/phase-3-local-first.md`:
+The server listens on every interface and announces itself with mDNS as
+`_kura._tcp.local.` (TXT `id`, `v`, `name`), so a paired phone finds it even after
+its address changed. When Windows asks about the firewall, allow it on **private
+networks only**. `KURA_LAN=0` keeps everything on this computer.
 
+Loopback requests (`127.0.0.1`) need no token. Any other request needs
+`Authorization: Bearer <token>` of a paired device. To pair, the PC creates a code
+(valid 5 minutes, usable once) shown as a QR, and the phone trades it for its own
+token; only token hashes are stored, and unpairing a device stops its token at
+once. A `token` file from an earlier version is imported once as "Legacy device",
+so a phone paired with it keeps working.
+
+Browser pages from origins other than the Kura apps (Tauri, Capacitor,
+`localhost`) are refused, and so are loopback requests whose `Host` is not a
+loopback name (DNS rebinding). The contract is in
+`odd/tasks/phase-4-connection.md`:
+
+- `POST /api/pair` `{code, device_name}` is the only route open to other computers
+  without a token; five wrong codes block that address for 5 minutes.
+- Loopback only: `GET /api/pairing/info`, `POST /api/pairing`, `GET /api/devices`,
+  `DELETE /api/devices/{id}`.
 - `GET /api/health`, `GET|POST /api/items`, `GET|DELETE /api/items/{id}`,
   `POST /api/items/{id}/retry`.
-- `GET /api/sync?since=<rev>` returns every item and deletion after `rev`;
-  `POST /api/sync` applies queued captures, retries and deletes idempotently.
+- `GET /api/sync?since=<rev>` returns every item and deletion after `rev`
+  (`&content=1` adds the full text); `POST /api/sync` applies queued captures,
+  retries and deletes idempotently.
+- A capture may carry `title`, `author` and `thumbnail_url` read on the phone;
+  they show until processing finds its own.
 
 Every item change takes the next global `rev`; deletions leave a tombstone. The
 PC is the only authority, so clients never merge. Search is SQLite FTS5 over

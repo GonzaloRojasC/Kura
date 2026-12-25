@@ -256,7 +256,7 @@ def test_settings_have_sensible_defaults():
     settings = Settings.from_env({**ENV, "KURA_WORKER_ID": "desk"})
 
     assert settings.data_dir == Path("/data/kura")
-    assert (settings.port, settings.sync_host) == (8765, None)
+    assert (settings.port, settings.lan) == (8765, True)
     assert settings.worker_id == "desk"
     assert (settings.poll_interval, settings.job_timeout) == (5.0, 600.0)
 
@@ -266,14 +266,14 @@ def test_settings_read_the_environment():
         {
             **ENV,
             "KURA_PORT": "9000",
-            "KURA_SYNC_HOST": "100.64.0.1",
+            "KURA_LAN": "0",
             "KURA_POLL_INTERVAL": "2.5",
             "KURA_HEARTBEAT_INTERVAL": "10",
             "KURA_JOB_TIMEOUT": "90",
         }
     )
 
-    assert (settings.port, settings.sync_host) == (9000, "100.64.0.1")
+    assert (settings.port, settings.lan) == (9000, False)
     assert (settings.poll_interval, settings.heartbeat_interval) == (2.5, 10.0)
     assert settings.job_timeout == 90.0
 

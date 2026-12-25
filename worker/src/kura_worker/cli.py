@@ -5,13 +5,21 @@ import asyncio
 import logging
 import os
 import socket
+import sys
 import threading
 import warnings
 from collections.abc import Sequence
+from contextlib import closing
 
 from . import __version__
 from .config import Settings
-from .server import create_app, load_or_create_token
+from .discovery import Announcer, lan_addresses
+from .server import (
+    create_app,
+    import_legacy_token,
+    load_or_create_token,
+    pairing_payload,
+)
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -34,7 +42,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="serve the API without processing links",
     )
-    commands.add_parser("token", help="print the device token for pairing the phone")
+    commands.add_parser(
+        "token", help="print the legacy token (phones now pair with a code)"
+    )
+    commands.add_parser("devices", help="list the paired devices")
+    commands.add_parser("pair", help="print a one-time pairing code and its QR text")
     commands.add_parser(
         "import-supabase",
         help="copy the old Supabase library (DATABASE_URL) into SQLite",
@@ -48,7 +60,11 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     command = args.command or "run"
     if command == "token":
-        print(load_or_create_token(settings.data_dir))
+        _print_token(settings)
+    elif command == "devices":
+        _print_devices(settings)
+    elif command == "pair":
+        _print_pairing(settings)
     elif command == "import-supabase":
         _import_supabase(parser, settings)
     else:
@@ -72,14 +88,55 @@ def _import_supabase(parser: argparse.ArgumentParser, settings: Settings) -> Non
     print(f"Imported {result.imported} items, skipped {result.skipped} already here.")
 
 
-def open_sockets(port: int, sync_host: str | None) -> list[socket.socket]:
-    """Always 127.0.0.1, plus the sync address (for example the Tailscale IP)."""
+def _open_store(settings: Settings) -> Store:
+    return Store(settings.data_dir / "kura.db")
+
+
+def _print_token(settings: Settings) -> None:
+    token = load_or_create_token(settings.data_dir)
+    # Registered now, so it works even with a server that is already running.
+    with closing(_open_store(settings)) as store:
+        import_legacy_token(store, settings.data_dir)
+    print(token)
+
+
+def _print_devices(settings: Settings) -> None:
+    with closing(_open_store(settings)) as store:
+        devices = store.list_devices()
+    if not devices:
+        print("No paired devices.")
+    for device in devices:
+        print(
+            f"{device['id']}  {device['name']}  paired {device['created_at']}"
+            f"  last seen {device['last_seen_at'] or 'never'}"
+        )
+
+
+def _print_pairing(settings: Settings) -> None:
+    addresses = lan_addresses() if settings.lan else []
+    with closing(_open_store(settings)) as store:
+        payload = pairing_payload(store, socket.gethostname(), settings.port, addresses)
+    print(f"Pairing code (single use, 5 minutes): {payload['code']}")
+    if not addresses:
+        print("No LAN address: a phone cannot reach this PC.", file=sys.stderr)
+    print(payload["qr"])
+
+
+def open_sockets(port: int, lan: bool) -> list[socket.socket]:
+    """127.0.0.1, plus every interface when devices on the LAN may connect.
+
+    Windows allows both at once, and binding loopback too makes a second server
+    fail loudly there. Elsewhere 0.0.0.0 already includes loopback.
+    """
+    if not lan:
+        hosts = ["127.0.0.1"]
+    elif os.name == "nt":
+        hosts = ["127.0.0.1", "0.0.0.0"]
+    else:
+        hosts = ["0.0.0.0"]
     sockets = []
-    for host in dict.fromkeys(["127.0.0.1", sync_host]):
-        if host is None:
-            continue
-        family = socket.AF_INET6 if ":" in host else socket.AF_INET
-        sock = socket.socket(family, socket.SOCK_STREAM)
+    for host in hosts:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if os.name != "nt":
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((host, port))
@@ -95,10 +152,15 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     store = Store(settings.data_dir / "kura.db")
-    token = load_or_create_token(settings.data_dir)
-    app = create_app(store, token)
-    sockets = open_sockets(settings.port, settings.sync_host)
-    server = uvicorn.Server(uvicorn.Config(app, log_level="info"))
+    import_legacy_token(store, settings.data_dir)
+    name = socket.gethostname()
+    addresses = lan_addresses if settings.lan else list
+    app = create_app(
+        store, port=settings.port, computer_name=name, lan_addresses=addresses
+    )
+    sockets = open_sockets(settings.port, settings.lan)
+    # No proxy in front: never let a header change who the client appears to be.
+    server = uvicorn.Server(uvicorn.Config(app, log_level="info", proxy_headers=False))
 
     worker = None
     worker_thread = None
@@ -113,9 +175,15 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
         ", ".join(f"{s.getsockname()[0]}:{s.getsockname()[1]}" for s in sockets),
         settings.data_dir,
     )
+    announcer = None
+    if settings.lan:
+        announcer = Announcer(store.pc_id, name, settings.port, lan_addresses)
+        announcer.start()
     try:
         asyncio.run(server.serve(sockets=sockets))
     finally:
+        if announcer is not None:
+            announcer.close()
         if worker is not None:
             worker.stop()
             worker_thread.join(timeout=15)

@@ -18,7 +18,8 @@ ITEM_KEYS = {
 
 @pytest.fixture
 def app(store):
-    return create_app(store, TOKEN)
+    store.ensure_device("Phone", TOKEN)
+    return create_app(store)
 
 
 @pytest.fixture
@@ -54,7 +55,8 @@ def test_a_rebound_hostname_cannot_read_the_loopback_api(client):
 
 
 def test_an_empty_token_never_authorizes_a_remote_request(store):
-    remote = TestClient(create_app(store, ""), client=("100.64.0.7", 50000))
+    store.ensure_device("Blank", "")
+    remote = TestClient(create_app(store), client=("100.64.0.7", 50000))
     assert (
         remote.get("/api/items", headers={"Authorization": "Bearer "}).status_code
         == 401

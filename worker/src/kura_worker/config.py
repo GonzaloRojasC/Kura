@@ -11,7 +11,7 @@ DEFAULT_PORT = 8765
 
 
 def default_data_dir(env: Mapping[str, str], platform: str = sys.platform) -> Path:
-    """Where kura.db and the device token live."""
+    """Where kura.db and the legacy token live."""
     if explicit := env.get("KURA_DATA_DIR"):
         return Path(explicit)
     if platform == "win32":
@@ -38,17 +38,17 @@ class Settings:
     llm_model: str | None = None
     # Seconds to wait for that writer before falling back to Claude.
     llm_timeout: float = 60.0
-    # The API always listens on 127.0.0.1:port; sync_host adds one more address
-    # (for example the PC's Tailscale IP) so the phone can reach it.
+    # The API listens on this port: on every interface and announced with mDNS,
+    # so paired devices on the same Wi-Fi find it; on loopback only without lan.
     port: int = DEFAULT_PORT
-    sync_host: str | None = None
+    lan: bool = True
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
         return cls(
             data_dir=default_data_dir(env),
             port=_port(env),
-            sync_host=env.get("KURA_SYNC_HOST") or None,
+            lan=env.get("KURA_LAN") != "0",
             worker_id=env.get("KURA_WORKER_ID") or socket.gethostname(),
             poll_interval=_seconds(env, "KURA_POLL_INTERVAL", cls.poll_interval),
             heartbeat_interval=_seconds(
