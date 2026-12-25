@@ -62,7 +62,7 @@ Each phase gets its own feature document (`odd/tasks/phase-<n>-<name>.md`) when 
 | ID | Phase | Specs | Route | Status | Commit |
 |----|-------|-------|-------|--------|--------|
 | R4 | 4 Connection | S1–S7 | [`phase-4-connection.md`](phase-4-connection.md) | done | 315386a..789f16e |
-| R5 | 5 Organization | S8–S13 | feature doc when started | pending | |
+| R5 | 5 Organization | S8–S13 | [`phase-5-organization.md`](phase-5-organization.md) | done | 399f0a8..a405210 |
 | R6 | 6 Capture and vault | S14–S19 | feature doc when started | pending | |
 | R7 | 7 Search and agent | S20–S23 | feature doc when started | pending | |
 | R8 | 8 New sources | S24–S26 | feature doc when started | pending | |

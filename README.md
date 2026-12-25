@@ -141,6 +141,9 @@ cd ..\desktop\src-tauri; cargo test
 - Phase 4 (done): QR pairing, several devices, sync on the same Wi-Fi, link
   previews and full text on the phone.
   [`odd/tasks/phase-4-connection.md`](odd/tasks/phase-4-connection.md)
+- Phase 5 (done): an Inbox and your own Spaces, several per link, chosen when
+  sharing from the phone.
+  [`odd/tasks/phase-5-organization.md`](odd/tasks/phase-5-organization.md)
 - Next: [`odd/tasks/roadmap-phases-4-9.md`](odd/tasks/roadmap-phases-4-9.md)
 - Later: the designed and animated UI (GSAP), reels/TikTok transcription,
   images, search by meaning, browser extension.
