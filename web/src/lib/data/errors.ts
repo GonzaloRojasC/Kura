@@ -4,6 +4,10 @@ export type KuraErrorCode =
   | "not_failed"
   | "unauthorized"
   | "not_configured"
+  | "invalid_qr"
+  | "invalid_code"
+  | "too_many_attempts"
+  | "pairing_failed"
   | "network"
   | "server";
 
@@ -38,6 +42,13 @@ export function describeError(error: unknown): string {
         return "Kura on this PC rejected the device token.";
       case "not_configured":
         return "Set your PC address and device token in Settings first.";
+      case "invalid_qr":
+      case "pairing_failed":
+        return error.message;
+      case "invalid_code":
+        return "That pairing code has expired or was already used. Generate a new QR on the PC.";
+      case "too_many_attempts":
+        return "Too many pairing attempts. Wait 5 minutes and try again.";
       default:
         return `Kura on this PC returned an error${error.status ? ` (${error.status})` : ""}.`;
     }

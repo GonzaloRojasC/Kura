@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { describeError, type LocalBackend } from "@/lib/data";
+import { describeError, startAutoSync, type LocalBackend } from "@/lib/data";
+import { onAppResume, onNetworkReconnect } from "@/lib/data/native";
 import { listenForShares } from "@/lib/data/share-target";
 
 import { PcSettingsForm } from "./pc-settings-form";
@@ -36,17 +37,22 @@ export function SyncBar({ backend }: { backend: LocalBackend }) {
   }, [backend, refresh]);
 
   useEffect(() => {
-    // Sync on open, and after every link shared from another app.
-    const first = setTimeout(() => void sync(), 0);
+    // Sync on open, on return, on reconnect, every minute, and after every link shared from another app.
+    const auto = startAutoSync({
+      sync,
+      isVisible: () => document.visibilityState === "visible",
+      onResume: onAppResume,
+      onReconnect: onNetworkReconnect,
+    });
     const stopShares = listenForShares((url) => {
       backend
         .capture(url)
-        .then(() => sync())
+        .then(() => auto.trigger())
         .catch((reason: unknown) => setMessage(describeError(reason)));
     });
     const timer = setInterval(() => void refresh(), PENDING_POLL_MS);
     return () => {
-      clearTimeout(first);
+      auto.stop();
       stopShares();
       clearInterval(timer);
     };

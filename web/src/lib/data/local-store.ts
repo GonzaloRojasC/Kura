@@ -22,6 +22,8 @@ export interface StoreCommit {
   /** Queue entries (by `seq`) the PC acknowledged. */
   dequeue?: number[];
   meta?: Record<string, string>;
+  /** Full text per item id; null drops it. Removing an item drops it too. */
+  content?: Record<string, string | null>;
 }
 
 export interface LocalStore {
@@ -30,5 +32,6 @@ export interface LocalStore {
   getItem(id: string): Promise<Item | null>;
   /** Queued changes, oldest first. */
   listQueue(): Promise<QueueEntry[]>;
+  getContent(id: string): Promise<string | null>;
   commit(change: StoreCommit): Promise<void>;
 }

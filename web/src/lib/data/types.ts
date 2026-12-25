@@ -40,6 +40,20 @@ export interface Health {
   } | null;
 }
 
+/** A one-time pairing code; `qr` is the text the desktop encodes in the QR. */
+export interface PairingCode {
+  code: string;
+  expires_at: string;
+  qr: string;
+}
+
+export interface PairedDevice {
+  id: string;
+  name: string;
+  created_at: string;
+  last_seen_at: string | null;
+}
+
 /** What changed since a revision: items to insert or replace, and removed ids. */
 export interface SyncChanges {
   items: Item[];

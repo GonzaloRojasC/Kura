@@ -6,8 +6,9 @@
  *
  * Schema: `items` keeps each item's light fields as JSON next to its id, rev
  * and creation time; `queue` holds changes the PC has not acknowledged yet;
- * `meta` holds settings, `last_rev` and `last_synced_at`. The full text is
- * never stored on the phone.
+ * `meta` holds settings, `last_rev` and `last_synced_at`; `content` keeps each
+ * item's full text apart, so listing stays light. Every statement is `IF NOT
+ * EXISTS`, so an older database gains new tables on open.
  */
 
 import type { SQLiteDBConnection } from "@capacitor-community/sqlite";
@@ -31,6 +32,10 @@ CREATE TABLE IF NOT EXISTS meta (
 CREATE TABLE IF NOT EXISTS queue (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS content (
+  id TEXT PRIMARY KEY NOT NULL,
+  md TEXT NOT NULL
 );
 `;
 
@@ -69,6 +74,12 @@ export class SqliteStore implements LocalStore {
     return (values ?? []).map((row) => ({ ...JSON.parse(row.payload), seq: row.seq }) as QueueEntry);
   }
 
+  async getContent(id: string): Promise<string | null> {
+    const db = await this.db();
+    const { values } = await db.query("SELECT md FROM content WHERE id = ?", [id]);
+    return values?.[0]?.md ?? null;
+  }
+
   async commit(change: StoreCommit): Promise<void> {
     const set: { statement: string; values: unknown[] }[] = [];
     for (const item of change.put ?? []) {
@@ -77,7 +88,17 @@ export class SqliteStore implements LocalStore {
         values: [item.id, item.rev, item.created_at, JSON.stringify(item)],
       });
     }
-    for (const id of change.remove ?? []) set.push({ statement: "DELETE FROM items WHERE id = ?", values: [id] });
+    for (const id of change.remove ?? []) {
+      set.push({ statement: "DELETE FROM items WHERE id = ?", values: [id] });
+      set.push({ statement: "DELETE FROM content WHERE id = ?", values: [id] });
+    }
+    for (const [id, md] of Object.entries(change.content ?? {})) {
+      set.push(
+        md === null
+          ? { statement: "DELETE FROM content WHERE id = ?", values: [id] }
+          : { statement: "INSERT OR REPLACE INTO content (id, md) VALUES (?, ?)", values: [id, md] },
+      );
+    }
     for (const entry of change.enqueue ?? []) {
       set.push({ statement: "INSERT INTO queue (payload) VALUES (?)", values: [JSON.stringify(entry satisfies NewQueueEntry)] });
     }

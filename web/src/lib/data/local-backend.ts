@@ -2,13 +2,17 @@
  * The Android data layer: a local copy of the library that works offline and
  * syncs with the PC, like Anki. The PC is the authority; the phone queues its
  * captures, retries and deletions and pushes them on sync, then pulls what is
- * newer than the last revision it saw.
+ * newer than the last revision it saw, full text included. The PC is found by
+ * pairing (QR) and followed on the Wi-Fi when its address changes.
  */
 
 import { KuraError } from "./errors";
 import { pcRequest, type FetchLike } from "./http-backend";
 import type { LocalStore, QueueEntry, StoreCommit } from "./local-store";
+import { parsePairingQr } from "./pairing";
 import { normalizeAddress, type PcSettings } from "./pc-settings";
+import { PREVIEW_TIMEOUT_MS, type LinkPreview } from "./preview";
+import { withTimeout } from "./timeout";
 import type {
   CaptureResult,
   Health,
@@ -22,14 +26,40 @@ import type {
 
 const DEFAULT_LIMIT = 100;
 const CAPTURED_FROM = "android";
-const META = { address: "pc_address", token: "pc_token", rev: "last_rev", synced: "last_synced_at" } as const;
+const REQUEST_TIMEOUT_MS = 60_000;
+const PROBE_TIMEOUT_MS = 3_000;
+const PAIR_TIMEOUT_MS = 5_000;
+const DISCOVER_LIMIT_MS = 6_000;
+const META = {
+  address: "pc_address",
+  token: "pc_token",
+  rev: "last_rev",
+  synced: "last_synced_at",
+  pcId: "pc_id",
+  pcName: "pc_name",
+  pcPort: "pc_port",
+  /** Set once a pull has included full text. */
+  content: "content_synced",
+} as const;
 
 export interface LocalBackendOptions {
   store: LocalStore;
   fetch?: FetchLike;
   now?: () => Date;
   newId?: () => string;
+  /** Base URLs the PC with this id answers on right now. */
+  discover?: (pcId: string) => Promise<string[]>;
+  preview?: (url: string) => Promise<LinkPreview>;
 }
+
+interface PairResponse {
+  device_id: string;
+  token: string;
+  pc_id: string;
+  name: string;
+}
+
+type PulledItem = Item & { content_md?: string | null };
 
 interface PushResponse {
   rev: number;
@@ -52,12 +82,18 @@ export class LocalBackend implements KuraBackend {
   private readonly newId: () => string;
   private readonly listeners = new Set<{ onChange: (c: SyncResult) => void; onError?: (e: unknown) => void }>();
   private syncing: Promise<SyncResult> | null = null;
+  private readonly discover?: LocalBackendOptions["discover"];
+  private readonly preview?: LocalBackendOptions["preview"];
+  /** Previews still being read; a push waits for them (they time out). */
+  private readonly enriching = new Set<Promise<void>>();
 
   constructor(options: LocalBackendOptions) {
     this.store = options.store;
     this.fetchImpl = options.fetch ?? ((url, init) => fetch(url, init));
     this.now = options.now ?? (() => new Date());
     this.newId = options.newId ?? (() => crypto.randomUUID());
+    this.discover = options.discover;
+    this.preview = options.preview;
   }
 
   // --- settings ---------------------------------------------------------
@@ -71,7 +107,54 @@ export class LocalBackend implements KuraBackend {
     const address = normalizeAddress(input.address);
     const token = input.token.trim();
     if (!address || !token) throw new KuraError("not_configured", "A PC address and a device token are both required.");
-    await this.store.commit({ meta: { [META.address]: address, [META.token]: token } });
+    const meta: Record<string, string> = { [META.address]: address, [META.token]: token };
+    // Another token means possibly another PC: drop the pairing and pull from the start.
+    const previous = await this.store.getMeta(META.token);
+    if (previous && token !== previous) {
+      Object.assign(meta, { [META.pcId]: "", [META.pcName]: "", [META.pcPort]: "", [META.rev]: "0" });
+    }
+    await this.store.commit({ meta });
+  }
+
+  async getPairedPc(): Promise<{ id: string; name: string } | null> {
+    const [id, name] = await Promise.all([this.store.getMeta(META.pcId), this.store.getMeta(META.pcName)]);
+    return id ? { id, name: name ?? "" } : null;
+  }
+
+  /** Exchanges the QR's one-time code for this device's own token, trying each address in turn. */
+  async pairWithQr(text: string, deviceName: string): Promise<{ id: string; name: string }> {
+    const qr = parsePairingQr(text);
+    for (const host of qr.addrs) {
+      const address = `http://${host}:${qr.port}`;
+      let reply: PairResponse;
+      try {
+        reply = await pcRequest<PairResponse>(
+          this.limited(PAIR_TIMEOUT_MS),
+          { baseUrl: address },
+          "POST",
+          "/api/pair",
+          { code: qr.code, device_name: deviceName },
+        );
+      } catch (error) {
+        // The PC itself answered: another address would not change its mind.
+        if (error instanceof KuraError && (error.code === "invalid_code" || error.code === "too_many_attempts")) throw error;
+        continue;
+      }
+      if (reply?.pc_id !== qr.pc || !reply.token) continue;
+      const name = reply.name || qr.name;
+      const meta: Record<string, string> = {
+        [META.address]: address,
+        [META.token]: reply.token,
+        [META.pcId]: qr.pc,
+        [META.pcName]: name,
+        [META.pcPort]: String(qr.port),
+      };
+      // Revisions belong to one PC.
+      if ((await this.store.getMeta(META.pcId)) !== qr.pc) meta[META.rev] = "0";
+      await this.store.commit({ meta });
+      return { id: qr.pc, name };
+    }
+    throw new KuraError("pairing_failed", "Could not reach the PC. Make sure both are on the same Wi-Fi and try again.");
   }
 
   /** Checks the PC answers with these values, without saving them. */
@@ -116,11 +199,13 @@ export class LocalBackend implements KuraBackend {
   async getItem(id: string): Promise<ItemDetail> {
     const local = await this.store.getItem(id);
     if (!local) throw new KuraError("not_found", "not_found", 404);
+    const stored = await this.store.getContent(id);
+    if (stored !== null) return { item: local, content_md: stored };
     try {
       const remote = await this.pc<ItemDetail>("GET", `/api/items/${encodeURIComponent(id)}`);
       return { item: local, content_md: remote.content_md };
     } catch {
-      // Offline, unconfigured or not on the PC yet: the full text stays on the PC.
+      // Offline, unconfigured or not on the PC yet: there is no full text to show.
       return { item: local, content_md: null };
     }
   }
@@ -161,6 +246,7 @@ export class LocalBackend implements KuraBackend {
       enqueue: [{ kind: "capture", id, url: link, captured_from: CAPTURED_FROM, captured_at: stamp }],
     });
     this.announce({ rev: 0, items: [created], deleted: [] });
+    this.enrich(id, link);
     return { item: created, duplicate: false };
   }
 
@@ -210,23 +296,69 @@ export class LocalBackend implements KuraBackend {
     for (const listener of this.listeners) listener.onChange(changes);
   }
 
+  /** Reads the link's preview after it is saved; a failure just leaves it empty. */
+  private enrich(id: string, url: string): void {
+    if (!this.preview) return;
+    const job: Promise<void> = withTimeout(this.preview(url), PREVIEW_TIMEOUT_MS)
+      .then(async (preview) => {
+        const current = await this.store.getItem(id);
+        // Deleted meanwhile, or already replaced by the PC's copy.
+        if (!current || current.rev !== 0) return;
+        const next: Item = { ...current, ...preview };
+        await this.store.commit({ put: [next] });
+        this.announce({ rev: 0, items: [next], deleted: [] });
+      })
+      .catch(() => undefined)
+      .finally(() => this.enriching.delete(job));
+    this.enriching.add(job);
+  }
+
   // --- sync -------------------------------------------------------------
 
+  /** Moves to the paired PC's current address on this Wi-Fi; keeps the last working one otherwise. */
+  private async followPc(): Promise<void> {
+    const { address, token } = await this.requireSettings();
+    const pcId = await this.store.getMeta(META.pcId);
+    if (!pcId || !this.discover) return;
+    const found = await withTimeout(this.discover(pcId), DISCOVER_LIMIT_MS).catch((): string[] => []);
+    if (found.includes(address)) return;
+    for (const candidate of found) {
+      try {
+        await pcRequest<Health>(this.limited(PROBE_TIMEOUT_MS), { baseUrl: candidate, token }, "GET", "/api/health");
+      } catch {
+        continue;
+      }
+      await this.store.commit({ meta: { [META.address]: candidate } });
+      return;
+    }
+  }
+
   private async runSync(): Promise<SyncResult> {
-    await this.requireSettings();
+    await this.followPc();
     const replaced = await this.push();
-    const since = Number((await this.store.getMeta(META.rev)) ?? 0);
-    const pulled = await this.pc<SyncResult>("GET", `/api/sync?since=${since}`);
+    // A phone that synced before it kept full text pulls everything once.
+    const hasText = await this.store.getMeta(META.content);
+    const since = hasText ? Number((await this.store.getMeta(META.rev)) ?? 0) : 0;
+    const pulled = await this.pc<SyncResult & { items: PulledItem[] }>("GET", `/api/sync?since=${since}&content=1`);
 
     const local = new Map((await this.store.listItems()).map((entry) => [entry.id, entry]));
-    const fresh = pulled.items.filter((incoming) => {
+    const content: Record<string, string | null> = {};
+    const fresh: Item[] = [];
+    for (const { content_md, ...incoming } of pulled.items) {
       const existing = local.get(incoming.id);
-      return !existing || existing.rev <= incoming.rev;
-    });
+      if (existing && existing.rev > incoming.rev) continue;
+      fresh.push(incoming);
+      if (content_md !== undefined) content[incoming.id] = content_md;
+    }
     await this.store.commit({
       put: fresh,
       remove: pulled.deleted.map((tombstone) => tombstone.id),
-      meta: { [META.rev]: String(Math.max(since, pulled.rev)), [META.synced]: this.now().toISOString() },
+      content,
+      meta: {
+        [META.rev]: String(Math.max(since, pulled.rev)),
+        [META.synced]: this.now().toISOString(),
+        [META.content]: "1",
+      },
     });
     return {
       rev: pulled.rev,
@@ -237,10 +369,18 @@ export class LocalBackend implements KuraBackend {
 
   /** Sends the queue; returns local placeholders the PC's own copy replaces. */
   private async push(): Promise<Tombstone[]> {
+    await Promise.all(this.enriching);
     const queue = await this.store.listQueue();
     if (queue.length === 0) return [];
+    const saved = new Map((await this.store.listItems()).map((entry) => [entry.id, entry]));
     const body = {
-      captures: queue.filter(isCapture).map(({ id, url, captured_from, captured_at }) => ({ id, url, captured_from, captured_at })),
+      captures: queue.filter(isCapture).map(({ id, url, captured_from, captured_at }) => ({
+        id,
+        url,
+        captured_from,
+        captured_at,
+        ...previewFields(saved.get(id)),
+      })),
       retries: queue.filter((e) => e.kind === "retry").map((e) => e.id),
       deletes: queue.filter((e) => e.kind === "delete").map((e) => e.id),
     };
@@ -276,12 +416,24 @@ export class LocalBackend implements KuraBackend {
 
   private async pc<T>(method: string, path: string, body?: unknown): Promise<T> {
     const settings = await this.requireSettings();
-    return pcRequest<T>(this.fetchImpl, { baseUrl: settings.address, token: settings.token }, method, path, body);
+    const target = { baseUrl: settings.address, token: settings.token };
+    return pcRequest<T>(this.limited(REQUEST_TIMEOUT_MS), target, method, path, body);
+  }
+
+  /** `fetch` that gives up, so a silent address cannot stall a sync. */
+  private limited(ms: number): FetchLike {
+    return (url, init) => withTimeout(this.fetchImpl(url, init), ms);
   }
 }
 
 function isCapture(entry: QueueEntry): entry is Extract<QueueEntry, { kind: "capture" }> {
   return entry.kind === "capture";
+}
+
+/** The preview read on the phone; empty fields are left out. */
+function previewFields(item: Item | undefined): Partial<LinkPreview> {
+  const fields = { title: item?.title, thumbnail_url: item?.thumbnail_url, author: item?.author };
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value));
 }
 
 function isWebUrl(text: string): boolean {

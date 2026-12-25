@@ -37,7 +37,8 @@ export function ItemCard({ item, busy, onRetry, onDelete }: ItemCardProps) {
           {label}
         </a>
         <p className="text-sm text-neutral-400">
-          {item.source} · {unsynced ? "Saved on this phone, not synced yet" : STATUS_LABELS[item.status]}
+          {item.source}
+          {item.author && ` · ${item.author}`} · {unsynced ? "Saved on this phone, not synced yet" : STATUS_LABELS[item.status]}
           {item.content_type && ` · ${item.content_type}`}
         </p>
         {item.summary && <p className="text-sm">{item.summary}</p>}

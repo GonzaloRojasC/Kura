@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 
 import {
   applyChangesToResults,
+  asHttpBackend,
   asLocalBackend,
   describeError,
   finishLoad,
@@ -16,12 +17,16 @@ import {
   type LiveList,
 } from "@/lib/data";
 
+import { Devices } from "./devices";
 import { ItemCard } from "./item-card";
 import { SyncBar } from "./sync-bar";
 import { WorkerBadge } from "./worker-badge";
 
 const SEARCH_DELAY_MS = 300;
 const HEALTH_POLL_MS = 5_000;
+
+const neverChanges = () => () => {};
+const desktopBackend = () => asHttpBackend(getBackend());
 
 /** The library: capture field, live list, search, retry, delete and PC status. */
 export function Library() {
@@ -159,11 +164,14 @@ export function Library() {
   );
 
   const local = asLocalBackend(getBackend());
+  // Null in the static export, so the phone never renders the desktop's section.
+  const desktop = useSyncExternalStore(neverChanges, desktopBackend, () => null);
   const searching = query.trim() !== "";
   const shown = searching && search ? search.items : list.items;
   return (
     <section className="flex flex-col gap-3">
       {local && <SyncBar backend={local} />}
+      {desktop && <Devices backend={desktop} />}
       <WorkerBadge status={pcStatus(health, now)} />
       <form onSubmit={save} className="flex gap-2">
         <input

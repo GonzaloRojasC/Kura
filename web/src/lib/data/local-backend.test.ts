@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { KuraError } from "./errors";
 import { item } from "./fixtures";
-import { LocalBackend } from "./local-backend";
+import { LocalBackend, type LocalBackendOptions } from "./local-backend";
 import { MemoryStore } from "./memory-store";
 import type { Item } from "./types";
 
@@ -99,7 +99,7 @@ class FakePc {
   }
 }
 
-function setup(configured = true) {
+function setup(configured = true, extra: Partial<LocalBackendOptions> = {}) {
   const pc = new FakePc();
   const store = new MemoryStore();
   let ids = 0;
@@ -108,6 +108,7 @@ function setup(configured = true) {
     fetch: pc.fetch,
     now: () => new Date("2026-12-12T12:00:00Z"),
     newId: () => `local-${++ids}`,
+    ...extra,
   });
   const ready = configured
     ? backend.saveSettings({ address: "100.64.0.7", token: "secret" })
@@ -157,7 +158,7 @@ describe("sync", () => {
 
     const result = await backend.sync();
 
-    expect(pc.calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/sync", "GET /api/sync?since=0"]);
+    expect(pc.calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/sync", "GET /api/sync?since=0&content=1"]);
     expect(pc.calls[0].auth).toBe("Bearer secret");
     expect(pc.calls[0].body).toMatchObject({
       captures: [{ id: "local-1", url: "https://example.com/new", captured_from: "android", captured_at: "2026-12-12T12:00:00.000Z" }],
@@ -171,7 +172,7 @@ describe("sync", () => {
     expect(await backend.lastSyncedAt()).toEqual(new Date("2026-12-12T12:00:00Z"));
 
     await backend.sync();
-    expect(pc.calls.at(-1)?.path).toBe("/api/sync?since=2");
+    expect(pc.calls.at(-1)?.path).toBe("/api/sync?since=2&content=1");
   });
 
   it("replaces the pending item with the PC's copy when the link was already saved there", async () => {
@@ -361,5 +362,192 @@ describe("settings and PC access", () => {
     pc.down = true;
     expect(await backend.getItem("a")).toMatchObject({ item: { id: "a" }, content_md: null });
     await expect(backend.getItem("zzz")).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+const QR = JSON.stringify({
+  kura: 1,
+  pc: "pc-abc",
+  name: "Desk",
+  port: 8765,
+  addrs: ["192.168.1.2", "192.168.1.3", "192.168.1.4"],
+  code: "c0de",
+});
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+describe("pairing by QR", () => {
+  const paired = { device_id: "d1", token: "fresh", pc_id: "pc-abc", name: "Desk" };
+
+  it("tries each address in order, without a token, and stores what the PC answers", async () => {
+    const calls: { url: string; auth: string | null; body: unknown }[] = [];
+    const { store, backend } = setup(false, {
+      fetch: async (url, init) => {
+        calls.push({ url, auth: new Headers(init?.headers).get("authorization"), body: JSON.parse(String(init?.body)) });
+        if (url.includes("192.168.1.2")) throw new TypeError("no route");
+        if (url.includes("192.168.1.3")) return json({ ...paired, pc_id: "someone-else" }, 201);
+        return json(paired, 201);
+      },
+    });
+    await store.commit({ meta: { last_rev: "9" } });
+
+    expect(await backend.pairWithQr(QR, "Pixel 8")).toEqual({ id: "pc-abc", name: "Desk" });
+
+    expect(calls.map((c) => c.url)).toEqual(
+      [2, 3, 4].map((n) => `http://192.168.1.${n}:8765/api/pair`),
+    );
+    expect(calls[0]).toMatchObject({ auth: null, body: { code: "c0de", device_name: "Pixel 8" } });
+    expect(await backend.getSettings()).toEqual({ address: "http://192.168.1.4:8765", token: "fresh" });
+    expect(await backend.getPairedPc()).toEqual({ id: "pc-abc", name: "Desk" });
+    expect(await store.getMeta("pc_port")).toBe("8765");
+    // Revisions belong to one PC: a new one is pulled from the start.
+    expect(await store.getMeta("last_rev")).toBe("0");
+  });
+
+  it("stops at once when the PC refuses the code", async () => {
+    for (const [status, error, code] of [
+      [400, "invalid_code", "invalid_code"],
+      [429, "too_many_attempts", "too_many_attempts"],
+    ] as const) {
+      const fetch = vi.fn(async () => json({ error }, status));
+      const { backend } = setup(false, { fetch });
+      await expect(backend.pairWithQr(QR, "x")).rejects.toMatchObject({ code });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(await backend.getSettings()).toBeNull();
+    }
+  });
+
+  it("explains when no address answers, and calls nothing for a foreign QR", async () => {
+    const fetch = vi.fn(async (): Promise<Response> => {
+      throw new TypeError("no route");
+    });
+    const { backend } = setup(false, { fetch });
+    await expect(backend.pairWithQr("https://example.com", "x")).rejects.toMatchObject({ code: "invalid_qr" });
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(backend.pairWithQr(QR, "x")).rejects.toMatchObject({ code: "pairing_failed" });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("forgets the paired PC when a different token is typed by hand, not when only the address changes", async () => {
+    const { store, backend } = setup(false, { fetch: async () => json(paired, 201) });
+    await backend.pairWithQr(QR, "x");
+    await backend.saveSettings({ address: "192.168.1.50", token: "fresh" });
+    expect(await backend.getPairedPc()).toMatchObject({ id: "pc-abc" });
+    await store.commit({ meta: { last_rev: "7" } });
+    await backend.saveSettings({ address: "192.168.1.50", token: "typed" });
+    expect(await backend.getPairedPc()).toBeNull();
+    expect(await store.getMeta("last_rev")).toBe("0");
+  });
+});
+
+describe("finding the paired PC", () => {
+  async function paired(found: string[], reachable: string[]) {
+    const pc = new FakePc();
+    const discover = vi.fn(async () => found);
+    const { store, backend } = setup(false, {
+      discover,
+      fetch: async (url, init) => {
+        if (!reachable.some((base) => url.startsWith(base))) throw new TypeError("no route");
+        return pc.fetch(url, init);
+      },
+    });
+    await store.commit({ meta: { pc_address: "http://192.168.1.4:8765", pc_token: "t", pc_id: "pc-abc" } });
+    return { pc, backend, discover };
+  }
+
+  it("moves to the discovered address when the PC's IP changed", async () => {
+    const { backend, discover } = await paired(["http://192.168.1.77:8765"], ["http://192.168.1.77"]);
+    await backend.sync();
+    expect(discover).toHaveBeenCalledWith("pc-abc");
+    expect((await backend.getSettings())?.address).toBe("http://192.168.1.77:8765");
+  });
+
+  it("falls back to the last working address when nothing is found or the found one does not answer", async () => {
+    for (const found of [[], ["http://192.168.1.88:8765"]]) {
+      const { backend } = await paired(found, ["http://192.168.1.4"]);
+      await backend.sync();
+      expect((await backend.getSettings())?.address).toBe("http://192.168.1.4:8765");
+    }
+  });
+
+  it("still syncs when discovery itself fails, and does not discover without a paired id", async () => {
+    const broken = vi.fn(async (): Promise<string[]> => {
+      throw new Error("nsd");
+    });
+    const { pc, backend, ready } = setup(true, { discover: broken });
+    await ready;
+    await backend.sync();
+    expect(broken).not.toHaveBeenCalled();
+    expect(pc.calls.at(-1)?.path).toBe("/api/sync?since=0&content=1");
+  });
+});
+
+describe("link preview", () => {
+  const preview = { title: "A title", thumbnail_url: "https://example.com/t.jpg", author: "Ana" };
+
+  it("saves first, then shows the preview and sends it with the capture", async () => {
+    let arrive: (value: typeof preview) => void = () => {};
+    const { pc, backend, ready } = setup(true, { preview: () => new Promise((done) => (arrive = done)) });
+    await ready;
+    const onChange = vi.fn();
+    backend.subscribe(onChange);
+
+    const { item: saved } = await backend.capture("https://example.com/a");
+    expect(saved.title).toBeNull();
+    const syncing = backend.sync();
+    arrive(preview);
+    await syncing;
+
+    expect(onChange.mock.calls[1][0].items[0]).toMatchObject(preview);
+    expect((pc.calls[0].body as PushBody).captures[0]).toMatchObject(preview);
+  });
+
+  it("never blocks or loses a capture when the preview fails or hangs", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const failing of [() => Promise.reject(new Error("403")), () => new Promise<never>(() => {})]) {
+        const { pc, store, backend, ready } = setup(true, { preview: failing });
+        await ready;
+        await backend.capture("https://example.com/a");
+        expect(await store.listQueue()).toHaveLength(1);
+        const syncing = backend.sync();
+        await vi.advanceTimersByTimeAsync(10_000);
+        await syncing;
+        const sent = (pc.calls[0].body as PushBody).captures[0];
+        expect(sent.url).toBe("https://example.com/a");
+        expect(sent).not.toHaveProperty("title");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("full text on the phone", () => {
+  it("stores content_md from the pull and reads it offline", async () => {
+    const { pc, store, backend, ready } = setup();
+    await ready;
+    pc.seed({ ...item("a", "2026-12-11T10:00:00Z"), content_md: "# offline text" } as Item);
+
+    const result = await backend.sync();
+    pc.down = true;
+
+    expect((await backend.getItem("a")).content_md).toBe("# offline text");
+    expect(result.items[0]).not.toHaveProperty("content_md");
+    expect((await backend.listItems())[0]).not.toHaveProperty("content_md");
+    expect(await store.getContent("a")).toBe("# offline text");
+    await backend.remove("a");
+    expect(await store.getContent("a")).toBeNull();
+  });
+
+  it("pulls everything once on a phone that synced before it stored full text", async () => {
+    const { pc, store, backend, ready } = setup();
+    await ready;
+    await store.commit({ meta: { last_rev: "5" } });
+    pc.rev = 5;
+    await backend.sync();
+    expect(pc.calls.at(-1)?.path).toBe("/api/sync?since=0&content=1");
+    await backend.sync();
+    expect(pc.calls.at(-1)?.path).toBe("/api/sync?since=5&content=1");
   });
 });

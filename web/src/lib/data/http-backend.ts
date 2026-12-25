@@ -6,6 +6,8 @@ import type {
   ItemDetail,
   KuraBackend,
   ListOptions,
+  PairedDevice,
+  PairingCode,
   SyncResult,
 } from "./types";
 
@@ -67,6 +69,20 @@ export class HttpBackend implements KuraBackend {
 
   async remove(id: string): Promise<void> {
     await this.request<void>("DELETE", `/api/items/${encodeURIComponent(id)}`);
+  }
+
+  // --- pairing (loopback only: the desktop app) -------------------------
+
+  createPairing(): Promise<PairingCode> {
+    return this.request<PairingCode>("POST", "/api/pairing");
+  }
+
+  async listDevices(): Promise<PairedDevice[]> {
+    return (await this.request<{ devices: PairedDevice[] }>("GET", "/api/devices")).devices;
+  }
+
+  async unpair(id: string): Promise<void> {
+    await this.request<void>("DELETE", `/api/devices/${encodeURIComponent(id)}`);
   }
 
   async sync(): Promise<SyncResult> {
@@ -141,7 +157,8 @@ async function failure(response: Response): Promise<KuraError> {
     404: "not_found",
     409: "not_failed",
   };
-  const code = known[response.status];
+  const code =
+    apiError === "invalid_code" ? "invalid_code" : response.status === 429 ? "too_many_attempts" : known[response.status];
   if (code) return new KuraError(code, typeof apiError === "string" ? apiError : code, response.status);
   return new KuraError("server", `Server error (${response.status})`, response.status);
 }
