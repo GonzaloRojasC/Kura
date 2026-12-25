@@ -603,6 +603,38 @@ def test_replacing_the_token_file_rotates_the_legacy_device(data_dir, capsys):
     store.close()
 
 
+def test_rotating_the_token_keeps_a_phone_that_calls_itself_legacy_device(
+    data_dir, capsys
+):
+    main(["token"])
+    old = capsys.readouterr().out.strip()
+    store = Store(data_dir / "kura.db")
+    code = store.create_pairing_code()[0]
+    namesake = store.redeem_pairing_code(code, "Legacy device")[1]
+    (data_dir / "token").write_text("replacement-token", encoding="utf-8")
+
+    main(["token"])
+
+    assert store.verify_token(namesake) is True
+    assert store.verify_token(old) is False
+    assert store.verify_token("replacement-token") is True
+    store.close()
+
+
+def test_a_legacy_device_imported_before_it_was_tracked_still_rotates(data_dir):
+    store = Store(data_dir / "kura.db")
+    store.ensure_device("Legacy device", "old-token")
+    (data_dir / "token").write_text("old-token", encoding="utf-8")
+    main(["token"])
+    (data_dir / "token").write_text("new-token", encoding="utf-8")
+
+    main(["token"])
+
+    assert store.verify_token("old-token") is False
+    assert store.verify_token("new-token") is True
+    store.close()
+
+
 @pytest.mark.parametrize("value, warnings", [("100.64.0.7", 1), (None, 0)])
 def test_a_leftover_sync_host_is_reported_at_startup(
     data_dir, monkeypatch, caplog, value, warnings

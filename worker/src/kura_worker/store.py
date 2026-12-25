@@ -502,11 +502,7 @@ class Store:
             return self._add_device(conn, device_name, _hash(token)), token
 
     def ensure_device(self, name: str, token: str) -> None:
-        """Registers a known token once; a revoked one stays revoked.
-
-        The name holds one token: a new one unpairs the device that had it before,
-        so replacing the legacy token file rotates the token.
-        """
+        """Registers a known token once; a revoked one stays revoked."""
         if not token:
             return
         digest = _hash(token)
@@ -514,12 +510,35 @@ class Store:
             if not conn.execute(
                 "select 1 from devices where token_hash = ?", (digest,)
             ).fetchone():
-                conn.execute(
-                    "update devices set revoked_at = ?"
-                    " where name = ? and revoked_at is null",
-                    (self.now(), name),
-                )
                 self._add_device(conn, name, digest)
+
+    def ensure_legacy_device(self, name: str, token: str) -> None:
+        """Like `ensure_device` for the token file, which holds one token.
+
+        A new token unpairs the device of the previous one, so replacing the file
+        rotates it. That device is remembered by id: names are the owner's.
+        """
+        if not token:
+            return
+        digest = _hash(token)
+        with self.write() as conn:
+            row = conn.execute(
+                "select id from devices where token_hash = ?", (digest,)
+            ).fetchone()
+            if row:
+                device_id = row["id"]
+            else:
+                conn.execute(
+                    "update devices set revoked_at = ? where revoked_at is null"
+                    " and id = (select value from meta where key = 'legacy_device_id')",
+                    (self.now(),),
+                )
+                device_id = self._add_device(conn, name, digest)
+            conn.execute(
+                "insert into meta (key, value) values ('legacy_device_id', ?)"
+                " on conflict (key) do update set value = excluded.value",
+                (device_id,),
+            )
 
     def _add_device(self, conn: sqlite3.Connection, name: str, digest: str) -> str:
         device_id = str(uuid.uuid4())

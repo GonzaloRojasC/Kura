@@ -530,7 +530,7 @@ describe("checking the PC before sending the token", () => {
       meta: { pc_address: OLD, pc_token: "t", pc_id: "pc-abc", pc_device_id: options.deviceId ?? "d1" },
     });
     const restart = () => new LocalBackend({ store, ...extra });
-    return { store, backend, calls, restart };
+    return { pc, store, backend, calls, restart };
   }
 
   const hellos = (calls: Call[]) => calls.filter((call) => call.url.endsWith("/api/hello"));
@@ -543,21 +543,76 @@ describe("checking the PC before sending the token", () => {
 
     expect(calls[0]).toMatchObject({ url: `${NEW}/api/hello`, auth: null, body: { device_id: "d1" } });
     expect(calls[0].body?.nonce).toMatch(/^[0-9a-f]{32}$/);
-    expect(calls[1].auth).toBe("Bearer t");
+    const first = calls.findIndex((call) => call.auth);
+    expect(calls[first].auth).toBe("Bearer t");
+    expect(calls[first - 1].url).toBe(`${NEW}/api/hello`);
     expect((await backend.getSettings())?.address).toBe(NEW);
     await restart().sync();
-    expect(hellos(calls)[1].body?.nonce).not.toBe(calls[0].body?.nonce);
+    expect(new Set(hellos(calls).map((call) => call.body?.nonce)).size).toBe(hellos(calls).length);
   });
 
-  it("asks once per app session, and again in the next one", async () => {
-    const { backend, calls, restart } = await world();
+  it("asks again, with a new nonce, before every use of the token", async () => {
+    const { pc, backend, calls } = await world();
+    pc.seed(item("a", "2026-12-11T10:00:00Z"));
+    await backend.sync();
 
+    for (const use of [
+      () => backend.sync(),
+      () => backend.health(),
+      () => backend.getItem("a"),
+      () => backend.testConnection({ address: OLD, token: "t" }),
+    ]) {
+      calls.length = 0;
+      await use();
+      calls.forEach((call, index) => {
+        if (call.auth) expect(calls[index - 1]?.url).toBe(`${OLD}/api/hello`);
+      });
+      expect(calls.some((call) => call.auth)).toBe(true);
+    }
+    expect(new Set(hellos(calls).map((call) => call.body?.nonce)).size).toBe(hellos(calls).length);
+  });
+
+  it("re-checks the address on a later sync", async () => {
+    const answers: Record<string, Answer> = {};
+    const { backend, calls } = await world({ answers });
     await backend.sync();
-    await backend.sync();
-    await backend.health();
-    expect(hellos(calls)).toHaveLength(1);
-    await restart().sync();
-    expect(hellos(calls)).toHaveLength(2);
+    calls.length = 0;
+    answers[OLD] = (url, init) => helloReply(url, init, "guess");
+    await expect(backend.sync()).rejects.toMatchObject({ code: "unverified_pc" });
+    expect(withToken(calls, OLD)).toEqual([]);
+  });
+
+  it("does not trust a stale prefilled address", async () => {
+    const answers: Record<string, Answer> = {};
+    const { backend, calls } = await world({ found: [NEW], answers });
+    const form = (await backend.getSettings())!;
+    await backend.sync(); // moves to NEW
+    calls.length = 0;
+    answers[OLD] = (url, init) => helloReply(url, init, "guess");
+    await expect(backend.testConnection(form)).rejects.toMatchObject({ code: "unverified_pc" });
+    expect(withToken(calls, OLD)).toEqual([]);
+  });
+
+  it("does not mark a stale prefilled address as typed when it is saved", async () => {
+    const answers: Record<string, Answer> = {};
+    const found = [NEW];
+    const { backend, calls } = await world({ found, answers });
+    await backend.saveSettings({ address: OLD, token: "t", addressEdited: true });
+    const form = (await backend.getSettings())!;
+    await backend.sync(); // moves to NEW
+    calls.length = 0;
+    answers[OLD] = (url, init) => helloReply(url, init, "guess");
+    await backend.saveSettings(form);
+    found.length = 0; // the PC is not announcing itself right now
+    await expect(backend.sync()).rejects.toMatchObject({ code: "unverified_pc" });
+    expect(withToken(calls, OLD)).toEqual([]);
+  });
+
+  it("tests an address the owner edited without asking for a proof", async () => {
+    const { backend, calls } = await world();
+    await backend.testConnection({ address: "192.168.1.50", token: "t", addressEdited: true });
+    expect(hellos(calls)).toEqual([]);
+    expect(calls[0]).toMatchObject({ auth: "Bearer t" });
   });
 
   it.each([
@@ -640,7 +695,7 @@ describe("checking the PC before sending the token", () => {
     expect(hellos(calls)).toHaveLength(1);
 
     calls.length = 0;
-    await backend.saveSettings({ address: "192.168.1.50", token: "t" });
+    await backend.saveSettings({ address: "192.168.1.50", token: "t", addressEdited: true });
     await backend.sync();
     expect(hellos(calls)).toEqual([]);
     expect(calls[0]).toMatchObject({ auth: "Bearer t" });
@@ -707,6 +762,90 @@ describe("link preview", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("a capture the PC rejects", () => {
+  interface Sent {
+    id: string;
+    url: string;
+    title?: string;
+    thumbnail_url?: string;
+    author?: string;
+  }
+
+  /** A PC whose push answers each capture with `reject(capture)` as its error. */
+  function rejecting(reject: (capture: Sent) => string | undefined) {
+    const sent: Sent[][] = [];
+    const ctx = setup(true, {
+      preview: async () => ({ title: "Bad", author: "Ana", thumbnail_url: null }),
+      fetch: async (_url, init) => {
+        if (init?.method !== "POST") return json({ rev: 0, items: [], deleted: [] });
+        const { captures, deletes } = JSON.parse(String(init.body)) as { captures: Sent[]; deletes: string[] };
+        sent.push(captures);
+        return json({
+          rev: 0,
+          results: {
+            captures: captures.map((c) => {
+              const error = reject(c);
+              return { id: c.id, item_id: error ? null : c.id, duplicate: false, ...(error && { error }) };
+            }),
+            retries: [],
+            deletes: deletes.map((id) => ({ id, ok: false })),
+          },
+        });
+      },
+    });
+    return { ...ctx, sent };
+  }
+
+  it("keeps a capture the PC rejected", async () => {
+    const { backend, ready } = rejecting(() => "invalid_title");
+    await ready;
+    await backend.capture("https://example.com/a");
+    await backend.sync();
+    expect(await backend.listItems()).toHaveLength(1);
+    expect(await backend.pendingCount()).toBe(1);
+  });
+
+  it.each(["invalid_title", "invalid_author", "invalid_thumbnail_url"])(
+    "saves the link without its preview after %s",
+    async (error) => {
+      const { backend, ready, sent } = rejecting((c) => (c.title ? error : undefined));
+      await ready;
+      await backend.capture("https://example.com/a");
+      await backend.sync();
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toEqual([expect.objectContaining({ id: "local-1", url: "https://example.com/a" })]);
+      expect(sent[1][0]).not.toHaveProperty("title");
+      expect(sent[1][0]).not.toHaveProperty("author");
+      expect(await backend.listItems()).toHaveLength(1);
+      expect(await backend.pendingCount()).toBe(0);
+    },
+  );
+
+  it("does not resend other errors, and forgets a rejected link the owner deletes", async () => {
+    const { backend, ready, sent } = rejecting(() => "invalid_url");
+    await ready;
+    await backend.capture("https://example.com/a");
+    await backend.sync();
+    expect(sent).toHaveLength(1);
+    expect(await backend.pendingCount()).toBe(1);
+    await backend.remove("local-1");
+    await backend.sync();
+    expect(await backend.pendingCount()).toBe(0);
+  });
+
+  it("does not bring back a deleted link by resending it", async () => {
+    const { backend, ready, sent } = rejecting((c) => (c.title ? "invalid_title" : undefined));
+    await ready;
+    await backend.capture("https://example.com/a");
+    await vi.waitFor(async () => expect((await backend.listItems())[0].title).toBe("Bad"));
+    // Deleted after queuing: nothing left to take a preview from, nothing to resend.
+    await backend.remove("local-1");
+    await backend.sync();
+    expect(sent).toHaveLength(1);
+    expect(await backend.pendingCount()).toBe(0);
   });
 });
 

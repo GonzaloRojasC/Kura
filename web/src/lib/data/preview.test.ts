@@ -39,6 +39,24 @@ describe("parsePreview", () => {
   });
 });
 
+describe("text the PC can store", () => {
+  it("never clips a title into half a character", () => {
+    const html = `<meta property="og:title" content="${"a".repeat(499)}\u{1F600}">`;
+    const { title } = parsePreview(html, "https://x.test/");
+    expect(() => encodeURIComponent(title!)).not.toThrow();
+  });
+
+  it("drops lone surrogates from every field", () => {
+    const html = `<meta property="og:title" content="a&#xD800;b"><meta name="author" content="&#xDFFF;Ana">
+      <meta property="og:image" content="https://x.test/&#xD800;.png">`;
+    expect(parsePreview(html, "https://x.test/")).toEqual({
+      title: "ab",
+      author: "Ana",
+      thumbnail_url: "https://x.test/.png",
+    });
+  });
+});
+
 describe("fetchPreview", () => {
   afterEach(() => void vi.useRealTimers());
 

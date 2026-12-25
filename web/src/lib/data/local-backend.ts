@@ -32,6 +32,8 @@ const REQUEST_TIMEOUT_MS = 60_000;
 const PROBE_TIMEOUT_MS = 3_000;
 const PAIR_TIMEOUT_MS = 5_000;
 const DISCOVER_LIMIT_MS = 6_000;
+/** Errors about the preview alone: the link itself can still be saved. */
+const PREVIEW_ERRORS = new Set(["invalid_title", "invalid_author", "invalid_thumbnail_url"]);
 const UNVERIFIED_PC = "That address could not prove it is your paired PC. Scan the QR on your PC again.";
 const META = {
   address: "pc_address",
@@ -66,12 +68,18 @@ interface PairResponse {
   name: string;
 }
 
+/** What the Advanced form holds. */
+export interface TypedSettings extends PcSettings {
+  /** The owner edited the address field: only then does it count as typed by hand. */
+  addressEdited?: boolean;
+}
+
 type PulledItem = Item & { content_md?: string | null };
 
 interface PushResponse {
   rev: number;
   results: {
-    captures: { id: string; item_id: string; duplicate: boolean }[];
+    captures: { id: string; item_id: string | null; duplicate: boolean; error?: string }[];
     retries: { id: string; ok: boolean }[];
     deletes: { id: string; ok: boolean }[];
   };
@@ -89,8 +97,6 @@ export class LocalBackend implements KuraBackend {
   private readonly newId: () => string;
   private readonly listeners = new Set<{ onChange: (c: SyncResult) => void; onError?: (e: unknown) => void }>();
   private syncing: Promise<SyncResult> | null = null;
-  /** The PC, address and token last proven this app session. */
-  private proven: string | null = null;
   private readonly discover?: LocalBackendOptions["discover"];
   private readonly preview?: LocalBackendOptions["preview"];
   /** Previews still being read; a push waits for them (they time out). */
@@ -112,14 +118,15 @@ export class LocalBackend implements KuraBackend {
     return address && token ? { address, token } : null;
   }
 
-  async saveSettings(input: { address: string; token: string }): Promise<void> {
+  async saveSettings(input: TypedSettings): Promise<void> {
     const address = normalizeAddress(input.address);
     const token = input.token.trim();
     if (!address || !token) throw new KuraError("not_configured", "A PC address and a device token are both required.");
     const meta: Record<string, string> = { [META.address]: address, [META.token]: token };
     const previous = await this.store.getMeta(META.token);
-    // Saving what was already there does not make a found address a typed one.
-    if (address !== (await this.store.getMeta(META.address)) || token !== previous) meta[META.typed] = "1";
+    // A prefilled address may be stale by now: it is not trusted just for being saved.
+    if (input.addressEdited) meta[META.typed] = "1";
+    else if (address !== (await this.store.getMeta(META.address))) meta[META.typed] = "";
     // Another token means possibly another PC: drop the pairing and pull from the start.
     if (previous && token !== previous) {
       Object.assign(meta, {
@@ -177,13 +184,14 @@ export class LocalBackend implements KuraBackend {
   }
 
   /** Checks the PC answers with these values, without saving them. */
-  async testConnection(input: { address: string; token: string }): Promise<Health> {
+  async testConnection(input: TypedSettings): Promise<Health> {
     const address = normalizeAddress(input.address);
     if (!address) throw new KuraError("not_configured", "Enter the PC address first.");
     const token = input.token.trim();
-    const saved = await this.getSettings();
-    // The form is prefilled: the saved address is not necessarily a typed one.
-    if (saved?.address === address && saved.token === token) await this.requireProof(address, token);
+    // The paired token goes to an address the owner did not type only after a proof.
+    if (!input.addressEdited && token === (await this.store.getMeta(META.token))) {
+      await this.requireProof(address, token);
+    }
     return pcRequest<Health>(this.fetchImpl, { baseUrl: address, token }, "GET", "/api/health");
   }
 
@@ -359,18 +367,16 @@ export class LocalBackend implements KuraBackend {
 
   /**
    * Throws unless `address` may receive the token: typed by hand, or proven to be
-   * the paired PC (once per app session, until the address changes).
+   * the paired PC. Asked before every use, never remembered: the phone may have
+   * changed network, or another machine may have taken the address.
    */
   private async requireProof(address: string, token: string): Promise<void> {
     const [pcId, deviceId, saved, typed] = await Promise.all(
       [META.pcId, META.deviceId, META.address, META.typed].map((key) => this.store.getMeta(key)),
     );
     if (!pcId || (typed === "1" && address === saved)) return;
-    const proof = [pcId, address, token].join("\n");
-    if (this.proven === proof) return;
     const paired = deviceId && (await isPairedPc(this.limited(PROBE_TIMEOUT_MS), address, { deviceId, token, pcId }));
     if (!paired) throw new KuraError("unverified_pc", UNVERIFIED_PC);
-    this.proven = proof;
   }
 
   private async runSync(): Promise<SyncResult> {
@@ -413,35 +419,44 @@ export class LocalBackend implements KuraBackend {
     const queue = await this.store.listQueue();
     if (queue.length === 0) return [];
     const saved = new Map((await this.store.listItems()).map((entry) => [entry.id, entry]));
+    const captures = queue.filter(isCapture);
     const body = {
-      captures: queue.filter(isCapture).map(({ id, url, captured_from, captured_at }) => ({
-        id,
-        url,
-        captured_from,
-        captured_at,
-        ...previewFields(saved.get(id)),
-      })),
+      captures: captures.map((entry) => ({ ...captureFields(entry), ...previewFields(saved.get(entry.id)) })),
       retries: queue.filter((e) => e.kind === "retry").map((e) => e.id),
       deletes: queue.filter((e) => e.kind === "delete").map((e) => e.id),
     };
     const response = await this.pc<PushResponse>("POST", "/api/sync", body);
 
+    const deleted = new Set(body.deletes);
+    const results = new Map(response.results.captures.map((r) => [r.id, r]));
+    // A preview the PC cannot store must not cost the link: send it again bare.
+    const bare = captures.filter((e) => PREVIEW_ERRORS.has(results.get(e.id)?.error ?? "") && !deleted.has(e.id));
+    if (bare.length > 0) {
+      const again = await this.pc<PushResponse>("POST", "/api/sync", {
+        captures: bare.map(captureFields),
+        retries: [],
+        deletes: [],
+      });
+      for (const result of again.results.captures) results.set(result.id, result);
+    }
+
     const acked = {
-      capture: new Map(response.results.captures.map((r) => [r.id, r])),
       retry: new Set(response.results.retries.map((r) => r.id)),
       delete: new Set(response.results.deletes.map((r) => r.id)),
     };
     const dequeue: number[] = [];
     const replaced: Tombstone[] = [];
     for (const entry of queue) {
-      const done =
-        entry.kind === "capture" ? acked.capture.get(entry.id) : acked[entry.kind].has(entry.id) ? true : undefined;
-      if (!done) continue;
+      if (entry.kind !== "capture") {
+        if (acked[entry.kind].has(entry.id)) dequeue.push(entry.seq);
+        continue;
+      }
+      const result = results.get(entry.id);
+      // A link the PC refused stays queued and listed, unless the owner deleted it.
+      if (!result || (result.error && !deleted.has(entry.id))) continue;
       dequeue.push(entry.seq);
       // The PC already had this link under another id: drop the phone's placeholder.
-      if (entry.kind === "capture" && done !== true && done.item_id !== entry.id) {
-        replaced.push({ id: entry.id, rev: Number.MAX_SAFE_INTEGER });
-      }
+      if (!result.error && result.item_id !== entry.id) replaced.push({ id: entry.id, rev: Number.MAX_SAFE_INTEGER });
     }
     const change: StoreCommit = { dequeue, remove: replaced.map((t) => t.id) };
     await this.store.commit(change);
@@ -469,6 +484,11 @@ export class LocalBackend implements KuraBackend {
 
 function isCapture(entry: QueueEntry): entry is Extract<QueueEntry, { kind: "capture" }> {
   return entry.kind === "capture";
+}
+
+/** A queued capture as the PC takes it, without the preview. */
+function captureFields({ id, url, captured_from, captured_at }: Extract<QueueEntry, { kind: "capture" }>) {
+  return { id, url, captured_from, captured_at };
 }
 
 /** The preview read on the phone; empty fields are left out. */

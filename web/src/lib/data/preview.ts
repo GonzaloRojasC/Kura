@@ -77,15 +77,22 @@ function decode(text: string): string {
   });
 }
 
+/** At most `max` characters, never half of one; the PC refuses broken text. */
 function clip(value: unknown, max: number): string | null {
-  return typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null;
+  if (typeof value !== "string") return null;
+  return Array.from(wellFormed(value).trim()).slice(0, max).join("") || null;
+}
+
+/** Drops lone surrogates, which cannot be stored as UTF-8. */
+function wellFormed(text: string): string {
+  return text.replace(/\p{Surrogate}/gu, "");
 }
 
 /** An absolute http(s) address, or null. */
 function webUrl(value: unknown, base: string): string | null {
   if (typeof value !== "string" || !value) return null;
   try {
-    const url = new URL(value, base);
+    const url = new URL(wellFormed(value), base);
     return /^https?:$/.test(url.protocol) && url.href.length <= MAX_URL ? url.href : null;
   } catch {
     return null;

@@ -8,6 +8,8 @@ import { deviceName, scanQr } from "@/lib/data/native";
 /** Pairs with the PC by scanning its QR; address and token by hand are the fallback. */
 export function PcSettingsForm({ backend, onSaved }: { backend: LocalBackend; onSaved: () => void }) {
   const [address, setAddress] = useState("");
+  // The prefilled address may go stale; only an edited one counts as typed by hand.
+  const [addressEdited, setAddressEdited] = useState(false);
   const [token, setToken] = useState("");
   const [note, setNote] = useState<{ text: string; ok: boolean } | null>(null);
 
@@ -19,6 +21,7 @@ export function PcSettingsForm({ backend, onSaved }: { backend: LocalBackend; on
     setPairedWith(pc ? pc.name : null);
     if (!settings) return;
     setAddress(settings.address);
+    setAddressEdited(false);
     setToken(settings.token);
   }, [backend]);
 
@@ -48,7 +51,7 @@ export function PcSettingsForm({ backend, onSaved }: { backend: LocalBackend; on
   const test = async () => {
     setNote({ text: "Testing…", ok: true });
     try {
-      const health = await backend.testConnection({ address, token });
+      const health = await backend.testConnection({ address, token, addressEdited });
       setNote({ text: `Connected to Kura on your PC (version ${health.version}).`, ok: true });
     } catch (reason) {
       setNote({ text: describeError(reason), ok: false });
@@ -58,7 +61,7 @@ export function PcSettingsForm({ backend, onSaved }: { backend: LocalBackend; on
   const save = async (event: FormEvent) => {
     event.preventDefault();
     try {
-      await backend.saveSettings({ address, token });
+      await backend.saveSettings({ address, token, addressEdited });
       await load();
       setNote({ text: "Saved.", ok: true });
       onSaved();
@@ -88,7 +91,10 @@ export function PcSettingsForm({ backend, onSaved }: { backend: LocalBackend; on
             PC address
             <input
               value={address}
-              onChange={(event) => setAddress(event.target.value)}
+              onChange={(event) => {
+                setAddress(event.target.value);
+                setAddressEdited(true);
+              }}
               placeholder="192.168.x.y:8765"
               autoCapitalize="none"
               autoCorrect="off"

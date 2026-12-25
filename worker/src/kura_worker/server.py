@@ -65,7 +65,7 @@ def import_legacy_token(store: Store, data_dir: Path) -> None:
     """Keeps a phone paired with the old single token file working."""
     path = data_dir / TOKEN_FILE
     if path.exists():
-        store.ensure_device(
+        store.ensure_legacy_device(
             LEGACY_DEVICE_NAME, path.read_text(encoding="utf-8").strip()
         )
 
