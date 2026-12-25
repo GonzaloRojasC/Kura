@@ -145,8 +145,9 @@ cd ..\desktop\src-tauri; cargo test
   sharing from the phone.
   [`odd/tasks/phase-5-organization.md`](odd/tasks/phase-5-organization.md)
 - Next: [`odd/tasks/roadmap-phases-4-9.md`](odd/tasks/roadmap-phases-4-9.md)
-- Later: the designed and animated UI (GSAP), reels/TikTok transcription,
-  images, search by meaning, browser extension.
+- Phase 6 (next): the designed and animated UI (GSAP), in Spanish.
+- Later: robust capture and vault export, search by meaning, reels/TikTok
+  transcription, images, browser extension.
 
 ## License
 

@@ -1,7 +1,7 @@
 # Roadmap — phases 4 to 9
 
 Objective: plan the work after phase 3 (local-first PC server, Tauri desktop, Capacitor Android): Wi-Fi pairing and sync without Tailscale, Inbox and Spaces, robust capture, smart search with an agent, new sources, and the designed UI.
-Branch per phase: `feat/phase-<n>-<name>` from `main` · Delivery: ask-on-risk, stacked PRs to `main` · Runners: `pytest` (worker), `vitest` (web), `cargo test` (desktop).
+Branch: `main` (trunk-based since phase 4) · Delivery: commit per work unit, push after local checks · Runners: `pytest` (worker), `vitest` (web), `cargo test` (desktop).
 
 Each phase gets its own feature document (`odd/tasks/phase-<n>-<name>.md`) when it starts; this file holds the agreed scope and order. Quotes are the user's words (2026-12-12).
 
@@ -26,31 +26,31 @@ Each phase gets its own feature document (`odd/tasks/phase-<n>-<name>.md`) when 
 - S12 — Offline conflicts: when a space is deleted while a device still adds items to it, those items return to the Inbox. Space and membership changes sync both ways; the PC applies them in order.
 - S13 — Tags stay automatic and separate from spaces. Later (not in this phase): space suggestions for Inbox items that never move anything on their own.
 
-### Phase 6 — Robust capture and the vault
+### Phase 6 — Designed UI
+
+- S27 — Custom design with GSAP animations for desktop and Android. Moved ahead of the remaining functional phases (2026-12-25): the main screens exist and are used daily. Starts with design proposals for the user to choose from before any code; later phases follow the chosen design system.
+- S19 — Spanish UI: "me gustaría que el principal sea español y posteriormente cambiarlo a una configuración que acepte más de un idioma como inglés y español, pero por el momento que solo sea español." Strings kept in one place so a second language can be added later.
+
+### Phase 7 — Robust capture and the vault
 
 - S14 — Thumbnails kept on the PC (compressed), because social CDN links expire.
 - S15 — Deleted sources: "en caso sean la fuente sea un Instagram o TikTok, se haya eliminado la fuente oficial, que te salga un mensajito o un nuevo tag de que indique que ha sido eliminado. Esto sin usar token ... Me gustaría que sea automático o por código."
 - S16 — Unreachable sources: "que se quede guardado y que indique que no se puede capturar" (private or deleted at capture time). No AI.
 - S17 — Duplicates: "Solamente me interesan los duplicados de una misma plataforma." Same content on two platforms stays as two items.
 - S18 — Export the vault: "tendríamos la opción de exportar nuestra bóveda ... y que cada uno independientemente lo guarde en el medio que él desee como forma de respaldo". One file (library, thumbnails, settings) plus an import that restores it. No cloud provider integration for now.
-- S19 — Spanish UI: "me gustaría que el principal sea español y posteriormente cambiarlo a una configuración que acepte más de un idioma como inglés y español, pero por el momento que solo sea español." Strings kept in one place so a second language can be added later.
 
-### Phase 7 — Smart search and the agent
+### Phase 8 — Smart search and the agent
 
 - S20 — Tag vocabulary in Spanish: "El idioma de las etiquetas también creo que es ajustable, pero vamos a empezar con solo español." Canonical tags in Spanish regardless of the content language; the model gets the existing tag list and reuses it; a new tag is compared locally (embeddings) with existing ones: near-identical ones merge automatically, doubtful ones become suggestions; merges are kept as aliases. One-time pass to unify existing tags. Target vocabulary: about 100–300 tags.
 - S21 — Embeddings and hybrid search on the PC: FTS5 words + local multilingual embeddings (`sqlite-vec`), no tokens per search.
 - S22 — Layered-search agent: "me gusta la idea que ya habíamos formulado, que sería la de una gente con búsqueda en capas." Local retrieval (0 tokens) → summaries of the top 5–8 results → full text only when needed, filtered by spaces and tags. The LLM wiki is out of the plan: "Lo del wiki LLM, podríamos dejarlo para después, todavía no lo agregamos dentro del plan."
 - S23 — Token measurement: record the tokens each summary and agent answer uses; clean transcripts (timestamps, repeated lines) before summarizing.
 
-### Phase 8 — New sources
+### Phase 9 — New sources
 
 - S24 — Reels, TikTok, LinkedIn and similar posts: audio downloaded with yt-dlp on the PC and transcribed; processing stays on the PC ("mejor es ir por la opción de cola que ya íbamos manejando").
 - S25 — Transcription: Groq Whisper (free tier) first, local faster-whisper on the GPU as fallback, same pattern as the free-model layer.
 - S26 — "Y sí, que el audio se borre después de escribir. También si es video, también que se elimine, claro."
-
-### Phase 9 — Designed UI
-
-- S27 — Custom design with GSAP animations for desktop and Android, after the functional phases.
 
 ### Across all phases
 
@@ -63,10 +63,10 @@ Each phase gets its own feature document (`odd/tasks/phase-<n>-<name>.md`) when 
 |----|-------|-------|-------|--------|--------|
 | R4 | 4 Connection | S1–S7 | [`phase-4-connection.md`](phase-4-connection.md) | done | 315386a..789f16e |
 | R5 | 5 Organization | S8–S13 | [`phase-5-organization.md`](phase-5-organization.md) | done | 399f0a8..a405210 |
-| R6 | 6 Capture and vault | S14–S19 | feature doc when started | pending | |
-| R7 | 7 Search and agent | S20–S23 | feature doc when started | pending | |
-| R8 | 8 New sources | S24–S26 | feature doc when started | pending | |
-| R9 | 9 Designed UI | S27 | feature doc when started | pending | |
+| R6 | 6 Designed UI | S27, S19 | feature doc when started | pending | |
+| R7 | 7 Capture and vault | S14–S18 | feature doc when started | pending | |
+| R8 | 8 Search and agent | S20–S23 | feature doc when started | pending | |
+| R9 | 9 New sources | S24–S26 | feature doc when started | pending | |
 
 Order rationale: Spaces sync over the connection of phase 4; robust capture and the vault protect the data before search builds on it; embeddings, the tag vocabulary and the agent share the same local model; new sources reuse the capture states of phase 6; design comes last ("lo importante ahora es lo funcional y las bases").
 
@@ -74,3 +74,4 @@ Order rationale: Spaces sync over the connection of phase 4; robust capture and 
 
 - L1 (2026-12-12, user): "Sí, escribilo" — after the proposed order: connection, organization, robust capture, smart search, new sources, UI design.
 - L2 (2026-12-12): decisions gathered in conversation, quoted in the specs above. Phase 3 was merged to `main` through stacked PRs #16–#21 before this plan. Rejected options: Tailscale (sync only at home), DeepSeek on the phone (videos and future sources need audio transcription on the PC), on-device LLMs, cloud backup integrations for now.
+- L3 (2026-12-25, user): "reordena, pero en un momento inslatare algunas cosas para hacer la UI". The designed UI (S27) moves to phase 6, with the Spanish UI (S19) folded into it; capture and vault become phase 7, search phase 8, new sources phase 9. Waiting for the user's UI tools before starting.
