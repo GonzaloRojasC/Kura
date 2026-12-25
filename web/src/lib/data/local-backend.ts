@@ -3,11 +3,13 @@
  * syncs with the PC, like Anki. The PC is the authority; the phone queues its
  * captures, retries and deletions and pushes them on sync, then pulls what is
  * newer than the last revision it saw, full text included. The PC is found by
- * pairing (QR) and followed on the Wi-Fi when its address changes.
+ * pairing (QR) and followed on the Wi-Fi when its address changes; an address
+ * nobody typed must prove it is that PC before it gets the token.
  */
 
 import { KuraError } from "./errors";
 import { pcRequest, type FetchLike } from "./http-backend";
+import { isPairedPc } from "./identity";
 import type { LocalStore, QueueEntry, StoreCommit } from "./local-store";
 import { parsePairingQr } from "./pairing";
 import { normalizeAddress, type PcSettings } from "./pc-settings";
@@ -30,6 +32,7 @@ const REQUEST_TIMEOUT_MS = 60_000;
 const PROBE_TIMEOUT_MS = 3_000;
 const PAIR_TIMEOUT_MS = 5_000;
 const DISCOVER_LIMIT_MS = 6_000;
+const UNVERIFIED_PC = "That address could not prove it is your paired PC. Scan the QR on your PC again.";
 const META = {
   address: "pc_address",
   token: "pc_token",
@@ -38,6 +41,10 @@ const META = {
   pcId: "pc_id",
   pcName: "pc_name",
   pcPort: "pc_port",
+  /** This phone's id on the PC, to ask it for a proof. */
+  deviceId: "pc_device_id",
+  /** "1" when the owner typed the saved address by hand. */
+  typed: "pc_address_typed",
   /** Set once a pull has included full text. */
   content: "content_synced",
 } as const;
@@ -82,6 +89,8 @@ export class LocalBackend implements KuraBackend {
   private readonly newId: () => string;
   private readonly listeners = new Set<{ onChange: (c: SyncResult) => void; onError?: (e: unknown) => void }>();
   private syncing: Promise<SyncResult> | null = null;
+  /** The PC, address and token last proven this app session. */
+  private proven: string | null = null;
   private readonly discover?: LocalBackendOptions["discover"];
   private readonly preview?: LocalBackendOptions["preview"];
   /** Previews still being read; a push waits for them (they time out). */
@@ -108,10 +117,18 @@ export class LocalBackend implements KuraBackend {
     const token = input.token.trim();
     if (!address || !token) throw new KuraError("not_configured", "A PC address and a device token are both required.");
     const meta: Record<string, string> = { [META.address]: address, [META.token]: token };
-    // Another token means possibly another PC: drop the pairing and pull from the start.
     const previous = await this.store.getMeta(META.token);
+    // Saving what was already there does not make a found address a typed one.
+    if (address !== (await this.store.getMeta(META.address)) || token !== previous) meta[META.typed] = "1";
+    // Another token means possibly another PC: drop the pairing and pull from the start.
     if (previous && token !== previous) {
-      Object.assign(meta, { [META.pcId]: "", [META.pcName]: "", [META.pcPort]: "", [META.rev]: "0" });
+      Object.assign(meta, {
+        [META.pcId]: "",
+        [META.pcName]: "",
+        [META.pcPort]: "",
+        [META.deviceId]: "",
+        [META.rev]: "0",
+      });
     }
     await this.store.commit({ meta });
   }
@@ -148,6 +165,8 @@ export class LocalBackend implements KuraBackend {
         [META.pcId]: qr.pc,
         [META.pcName]: name,
         [META.pcPort]: String(qr.port),
+        [META.deviceId]: reply.device_id ?? "",
+        [META.typed]: "",
       };
       // Revisions belong to one PC.
       if ((await this.store.getMeta(META.pcId)) !== qr.pc) meta[META.rev] = "0";
@@ -161,7 +180,11 @@ export class LocalBackend implements KuraBackend {
   async testConnection(input: { address: string; token: string }): Promise<Health> {
     const address = normalizeAddress(input.address);
     if (!address) throw new KuraError("not_configured", "Enter the PC address first.");
-    return pcRequest<Health>(this.fetchImpl, { baseUrl: address, token: input.token.trim() }, "GET", "/api/health");
+    const token = input.token.trim();
+    const saved = await this.getSettings();
+    // The form is prefilled: the saved address is not necessarily a typed one.
+    if (saved?.address === address && saved.token === token) await this.requireProof(address, token);
+    return pcRequest<Health>(this.fetchImpl, { baseUrl: address, token }, "GET", "/api/health");
   }
 
   async lastSyncedAt(): Promise<Date | null> {
@@ -321,16 +344,33 @@ export class LocalBackend implements KuraBackend {
     const pcId = await this.store.getMeta(META.pcId);
     if (!pcId || !this.discover) return;
     const found = await withTimeout(this.discover(pcId), DISCOVER_LIMIT_MS).catch((): string[] => []);
-    if (found.includes(address)) return;
-    for (const candidate of found) {
+    // The current address first; an impostor or a silent one is skipped.
+    const candidates = found.includes(address) ? [address, ...found.filter((other) => other !== address)] : found;
+    for (const candidate of candidates) {
       try {
-        await pcRequest<Health>(this.limited(PROBE_TIMEOUT_MS), { baseUrl: candidate, token }, "GET", "/api/health");
+        await this.requireProof(candidate, token);
       } catch {
         continue;
       }
-      await this.store.commit({ meta: { [META.address]: candidate } });
+      if (candidate !== address) await this.store.commit({ meta: { [META.address]: candidate, [META.typed]: "" } });
       return;
     }
+  }
+
+  /**
+   * Throws unless `address` may receive the token: typed by hand, or proven to be
+   * the paired PC (once per app session, until the address changes).
+   */
+  private async requireProof(address: string, token: string): Promise<void> {
+    const [pcId, deviceId, saved, typed] = await Promise.all(
+      [META.pcId, META.deviceId, META.address, META.typed].map((key) => this.store.getMeta(key)),
+    );
+    if (!pcId || (typed === "1" && address === saved)) return;
+    const proof = [pcId, address, token].join("\n");
+    if (this.proven === proof) return;
+    const paired = deviceId && (await isPairedPc(this.limited(PROBE_TIMEOUT_MS), address, { deviceId, token, pcId }));
+    if (!paired) throw new KuraError("unverified_pc", UNVERIFIED_PC);
+    this.proven = proof;
   }
 
   private async runSync(): Promise<SyncResult> {
@@ -416,6 +456,7 @@ export class LocalBackend implements KuraBackend {
 
   private async pc<T>(method: string, path: string, body?: unknown): Promise<T> {
     const settings = await this.requireSettings();
+    await this.requireProof(settings.address, settings.token);
     const target = { baseUrl: settings.address, token: settings.token };
     return pcRequest<T>(this.limited(REQUEST_TIMEOUT_MS), target, method, path, body);
   }

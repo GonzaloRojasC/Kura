@@ -38,20 +38,32 @@ The server listens on every interface and announces itself with mDNS as
 its address changed. When Windows asks about the firewall, allow it on **private
 networks only**. `KURA_LAN=0` keeps everything on this computer.
 
+Traffic is plain HTTP, not encrypted: **sync only on a Wi-Fi you trust**. A
+leftover `KURA_SYNC_HOST` is ignored, with a warning at startup.
+
 Loopback requests (`127.0.0.1`) need no token. Any other request needs
 `Authorization: Bearer <token>` of a paired device. To pair, the PC creates a code
 (valid 5 minutes, usable once) shown as a QR, and the phone trades it for its own
 token; only token hashes are stored, and unpairing a device stops its token at
 once. A `token` file from an earlier version is imported once as "Legacy device",
-so a phone paired with it keeps working.
+so a phone paired with it keeps working. Replacing the file's content unpairs the
+old legacy token and imports the new one (at the next start or `token` command).
+If "Legacy device" was unpaired, `kura-server token` prints no token: it says so
+and exits with status 1; pair again with `kura-server pair` or the desktop QR.
 
 Browser pages from origins other than the Kura apps (Tauri, Capacitor,
 `localhost`) are refused, and so are loopback requests whose `Host` is not a
 loopback name (DNS rebinding). The contract is in
 `odd/tasks/phase-4-connection.md`:
 
-- `POST /api/pair` `{code, device_name}` is the only route open to other computers
-  without a token; five wrong codes block that address for 5 minutes.
+- `POST /api/pair` `{code, device_name}` and `POST /api/hello` are the only routes
+  open to other computers without a token. Five wrong pairing codes block that
+  address for 5 minutes.
+- `POST /api/hello` `{device_id, nonce}` (nonce of 16 to 128 characters) answers
+  `{pc_id, proof}`, where `proof` is the hex HMAC-SHA256 of `nonce:pc_id:host:port` (the PC's address for that connection, so a relayed proof fails) keyed
+  with the SHA-256 of that device's token. A phone checks it before sending its
+  token to an address it found by itself. Unknown or unpaired devices get 404
+  `unknown_device`.
 - Loopback only: `GET /api/pairing/info`, `POST /api/pairing`, `GET /api/devices`,
   `DELETE /api/devices/{id}`.
 - `GET /api/health`, `GET|POST /api/items`, `GET|DELETE /api/items/{id}`,

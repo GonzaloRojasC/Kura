@@ -48,6 +48,8 @@ Or open `mobile/android` in Android Studio and press Run.
 
 Repeat for each phone or tablet; unpair one from the same Devices section. If scanning is not possible, Settings > Advanced takes the PC address and a device token by hand.
 
+Before sending its token to an address it found on the Wi-Fi or read from the QR, the app asks the PC to prove it is the paired one; an address that cannot is skipped (the proof is tied to the address dialed, so another machine cannot relay it). An address typed by hand under Advanced is trusted as typed. A phone paired with an earlier build has to scan the QR again. Traffic is plain HTTP, so sync only on a Wi-Fi you trust.
+
 From then on the app finds the PC even if its IP changes, and syncs when you open or return to it, when the network comes back, every 60 seconds while it is open, and after a shared link. Sync is still there as a button. Links saved away from home wait in the queue.
 
 ## Permissions

@@ -8,6 +8,7 @@ export type KuraErrorCode =
   | "invalid_code"
   | "too_many_attempts"
   | "pairing_failed"
+  | "unverified_pc"
   | "network"
   | "server";
 
@@ -44,6 +45,7 @@ export function describeError(error: unknown): string {
         return "Set your PC address and device token in Settings first.";
       case "invalid_qr":
       case "pairing_failed":
+      case "unverified_pc":
         return error.message;
       case "invalid_code":
         return "That pairing code has expired or was already used. Generate a new QR on the PC.";

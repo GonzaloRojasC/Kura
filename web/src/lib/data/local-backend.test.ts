@@ -1,3 +1,4 @@
+import { createHash, createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
 import { KuraError } from "./errors";
@@ -376,6 +377,15 @@ const QR = JSON.stringify({
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
+/** What kura-server answers to `/api/hello`, computed apart from the code under test. */
+function helloReply(url: string, init: RequestInit | undefined, token: string, pcId = "pc-abc", signedFor?: string) {
+  const { nonce } = JSON.parse(String(init?.body)) as { nonce: string };
+  const key = createHash("sha256").update(token).digest();
+  const { hostname, port } = new URL(url);
+  const message = `${nonce}:pc-abc:${signedFor ?? `${hostname}:${port || 80}`}`;
+  return json({ pc_id: pcId, proof: createHmac("sha256", key).update(message).digest("hex") });
+}
+
 describe("pairing by QR", () => {
   const paired = { device_id: "d1", token: "fresh", pc_id: "pc-abc", name: "Desk" };
 
@@ -448,10 +458,13 @@ describe("finding the paired PC", () => {
       discover,
       fetch: async (url, init) => {
         if (!reachable.some((base) => url.startsWith(base))) throw new TypeError("no route");
+        if (url.endsWith("/api/hello")) return helloReply(url, init, "t");
         return pc.fetch(url, init);
       },
     });
-    await store.commit({ meta: { pc_address: "http://192.168.1.4:8765", pc_token: "t", pc_id: "pc-abc" } });
+    await store.commit({
+      meta: { pc_address: "http://192.168.1.4:8765", pc_token: "t", pc_id: "pc-abc", pc_device_id: "d1" },
+    });
     return { pc, backend, discover };
   }
 
@@ -479,6 +492,180 @@ describe("finding the paired PC", () => {
     await backend.sync();
     expect(broken).not.toHaveBeenCalled();
     expect(pc.calls.at(-1)?.path).toBe("/api/sync?since=0&content=1");
+  });
+});
+
+describe("checking the PC before sending the token", () => {
+  const OLD = "http://192.168.1.4:8765";
+  const NEW = "http://192.168.1.77:8765";
+
+  interface Call {
+    url: string;
+    auth: string | null;
+    body: { device_id?: string; nonce?: string } | undefined;
+  }
+
+  type Answer = (url: string, init?: RequestInit) => Response;
+
+  /** Every address is the real PC unless `answers` says otherwise. */
+  async function world(
+    options: { found?: string[]; answers?: Record<string, Answer>; deviceId?: string } = {},
+  ) {
+    const pc = new FakePc();
+    const calls: Call[] = [];
+    const extra: Partial<LocalBackendOptions> = {
+      discover: async () => options.found ?? [],
+      fetch: async (url, init) => {
+        const body = url.endsWith("/api/hello") ? JSON.parse(String(init?.body)) : undefined;
+        calls.push({ url, auth: new Headers(init?.headers).get("authorization"), body });
+        if (url.endsWith("/api/hello")) {
+          const other = options.answers?.[new URL(url).origin];
+          return other ? other(url, init) : helloReply(url, init, "t");
+        }
+        return pc.fetch(url, init);
+      },
+    };
+    const { store, backend } = setup(false, extra);
+    await store.commit({
+      meta: { pc_address: OLD, pc_token: "t", pc_id: "pc-abc", pc_device_id: options.deviceId ?? "d1" },
+    });
+    const restart = () => new LocalBackend({ store, ...extra });
+    return { store, backend, calls, restart };
+  }
+
+  const hellos = (calls: Call[]) => calls.filter((call) => call.url.endsWith("/api/hello"));
+  const withToken = (calls: Call[], base: string) => calls.filter((c) => c.url.startsWith(base) && c.auth);
+
+  it("asks for a proof with a fresh nonce, without the token, before anything else", async () => {
+    const { backend, calls, restart } = await world({ found: [NEW] });
+
+    await backend.sync();
+
+    expect(calls[0]).toMatchObject({ url: `${NEW}/api/hello`, auth: null, body: { device_id: "d1" } });
+    expect(calls[0].body?.nonce).toMatch(/^[0-9a-f]{32}$/);
+    expect(calls[1].auth).toBe("Bearer t");
+    expect((await backend.getSettings())?.address).toBe(NEW);
+    await restart().sync();
+    expect(hellos(calls)[1].body?.nonce).not.toBe(calls[0].body?.nonce);
+  });
+
+  it("asks once per app session, and again in the next one", async () => {
+    const { backend, calls, restart } = await world();
+
+    await backend.sync();
+    await backend.sync();
+    await backend.health();
+    expect(hellos(calls)).toHaveLength(1);
+    await restart().sync();
+    expect(hellos(calls)).toHaveLength(2);
+  });
+
+  it.each([
+    ["a wrong proof", (url: string, init?: RequestInit) => helloReply(url, init, "not-the-token")],
+    ["another PC id", (url: string, init?: RequestInit) => helloReply(url, init, "t", "pc-other")],
+    [
+      "a proof for another host",
+      (url: string, init?: RequestInit) => helloReply(url, init, "t", "pc-abc", "192.168.1.5:8765"),
+    ],
+    [
+      "a proof for another port",
+      (url: string, init?: RequestInit) => helloReply(url, init, "t", "pc-abc", "192.168.1.77:9000"),
+    ],
+    ["a refusal", () => json({ error: "unknown_device" }, 404)],
+  ])("never sends the token to a discovered address that answers with %s", async (_, answer) => {
+    const { backend, calls } = await world({ found: [NEW], answers: { [NEW]: answer } });
+
+    await backend.sync();
+
+    expect(withToken(calls, NEW)).toEqual([]);
+    expect((await backend.getSettings())?.address).toBe(OLD);
+  });
+
+  it("rejects an impostor that relays the real PC's proof", async () => {
+    const impostor = "http://192.168.1.66:8765";
+    const { backend, calls } = await world({
+      found: [impostor],
+      // The real PC signs for the address it was asked on, not for the impostor's.
+      answers: { [impostor]: (_, init) => helloReply("http://192.168.1.5:8765", init, "t") },
+    });
+
+    await backend.sync();
+
+    expect(withToken(calls, impostor)).toEqual([]);
+    expect((await backend.getSettings())?.address).toBe(OLD);
+  });
+
+  it("skips an impostor and takes the next discovered address", async () => {
+    const real = "http://192.168.1.88:8765";
+    const { backend, calls } = await world({
+      found: [NEW, real],
+      answers: { [NEW]: (url, init) => helloReply(url, init, "guess") },
+    });
+
+    await backend.sync();
+
+    expect(withToken(calls, NEW)).toEqual([]);
+    expect((await backend.getSettings())?.address).toBe(real);
+  });
+
+  it("fails with its own error when the saved address cannot prove itself", async () => {
+    const { backend, calls } = await world({ answers: { [OLD]: (url, init) => helloReply(url, init, "guess") } });
+
+    await expect(backend.sync()).rejects.toMatchObject({ code: "unverified_pc" });
+    await expect(backend.testConnection({ address: OLD, token: "t" })).rejects.toMatchObject({
+      code: "unverified_pc",
+    });
+    expect(withToken(calls, OLD)).toEqual([]);
+  });
+
+  it("reports an unpaired device as a rejected token", async () => {
+    const { backend, calls } = await world({ answers: { [OLD]: () => json({ error: "unknown_device" }, 404) } });
+
+    await expect(backend.sync()).rejects.toMatchObject({ code: "unauthorized" });
+    expect(withToken(calls, OLD)).toEqual([]);
+  });
+
+  it("asks to pair again when the pairing has no device id", async () => {
+    const { backend, calls } = await world({ found: [NEW], deviceId: "" });
+
+    await expect(backend.sync()).rejects.toMatchObject({ code: "unverified_pc" });
+    expect(calls).toEqual([]);
+  });
+
+  it("trusts an address typed by hand, but not one merely saved again", async () => {
+    const { backend, calls } = await world();
+
+    await backend.saveSettings({ address: OLD, token: "t" });
+    await backend.sync();
+    expect(hellos(calls)).toHaveLength(1);
+
+    calls.length = 0;
+    await backend.saveSettings({ address: "192.168.1.50", token: "t" });
+    await backend.sync();
+    expect(hellos(calls)).toEqual([]);
+    expect(calls[0]).toMatchObject({ auth: "Bearer t" });
+  });
+
+  it("keeps the device id from pairing and checks the QR's address before using the token", async () => {
+    const calls: Call[] = [];
+    const pc = new FakePc();
+    const { store, backend } = setup(false, {
+      fetch: async (url, init) => {
+        calls.push({ url, auth: new Headers(init?.headers).get("authorization"), body: undefined });
+        if (url.endsWith("/api/pair")) return json({ device_id: "d9", token: "fresh", pc_id: "pc-abc" }, 201);
+        if (url.endsWith("/api/hello")) return helloReply(url, init, "fresh");
+        return pc.fetch(url, init);
+      },
+    });
+    await backend.saveSettings({ address: "192.168.1.2", token: "typed-before" });
+
+    await backend.pairWithQr(QR, "x");
+    await backend.sync();
+
+    expect(await store.getMeta("pc_device_id")).toBe("d9");
+    expect(calls.map((c) => new URL(c.url).pathname).slice(0, 3)).toEqual(["/api/pair", "/api/hello", "/api/sync"]);
+    await backend.saveSettings({ address: "192.168.1.2", token: "another" });
+    expect(await store.getMeta("pc_device_id")).toBe("");
   });
 });
 

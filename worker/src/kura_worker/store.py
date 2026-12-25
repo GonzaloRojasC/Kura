@@ -17,6 +17,7 @@ again. Device changes do not touch `rev`.
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -127,6 +128,8 @@ ITEM_COLUMNS = (
 
 MAX_LIMIT = 500
 PAIRING_LIFETIME = timedelta(minutes=5)
+
+log = logging.getLogger(__name__)
 
 # What a client may know about a link before the worker processes it.
 PREVIEW_COLUMNS = ("title", "author", "thumbnail_url")
@@ -499,7 +502,11 @@ class Store:
             return self._add_device(conn, device_name, _hash(token)), token
 
     def ensure_device(self, name: str, token: str) -> None:
-        """Registers a known token once; a revoked one stays revoked."""
+        """Registers a known token once; a revoked one stays revoked.
+
+        The name holds one token: a new one unpairs the device that had it before,
+        so replacing the legacy token file rotates the token.
+        """
         if not token:
             return
         digest = _hash(token)
@@ -507,6 +514,11 @@ class Store:
             if not conn.execute(
                 "select 1 from devices where token_hash = ?", (digest,)
             ).fetchone():
+                conn.execute(
+                    "update devices set revoked_at = ?"
+                    " where name = ? and revoked_at is null",
+                    (self.now(), name),
+                )
                 self._add_device(conn, name, digest)
 
     def _add_device(self, conn: sqlite3.Connection, name: str, digest: str) -> str:
@@ -533,12 +545,39 @@ class Store:
                 device_id = row["id"]
         if device_id is None:
             return False
-        with self.write() as conn:
-            seen = conn.execute(
-                "update devices set last_seen_at = ? where id = ? and revoked_at is null",
-                (self.now(), device_id),
+        try:
+            with self.write() as conn:
+                seen = conn.execute(
+                    "update devices set last_seen_at = ?"
+                    " where id = ? and revoked_at is null",
+                    (self.now(), device_id),
+                )
+                return seen.rowcount == 1
+        except sqlite3.Error as error:
+            # The token was already checked; only the bookkeeping is lost.
+            log.warning("Could not record last_seen_at: %s", error)
+            return True
+
+    def device_token_hash(self, device_id: str) -> str | None:
+        """The token hash of a paired device; None if unknown or unpaired."""
+        with self.read() as conn:
+            row = conn.execute(
+                "select token_hash from devices where id = ? and revoked_at is null",
+                (device_id,),
+            ).fetchone()
+            return row["token_hash"] if row else None
+
+    def is_revoked(self, token: str) -> bool:
+        """Whether this token belonged to a device that was unpaired."""
+        with self.read() as conn:
+            return (
+                conn.execute(
+                    "select 1 from devices"
+                    " where token_hash = ? and revoked_at is not null",
+                    (_hash(token),),
+                ).fetchone()
+                is not None
             )
-            return seen.rowcount == 1
 
     def list_devices(self) -> list[dict[str, Any]]:
         with self.read() as conn:

@@ -97,6 +97,14 @@ def _print_token(settings: Settings) -> None:
     # Registered now, so it works even with a server that is already running.
     with closing(_open_store(settings)) as store:
         import_legacy_token(store, settings.data_dir)
+        unpaired = store.is_revoked(token)
+    if unpaired:
+        print(
+            "kura-server: the legacy token was unpaired and no longer works. "
+            "Pair again with `kura-server pair` or the QR in the desktop app.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     print(token)
 
 
@@ -151,6 +159,11 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    if "KURA_SYNC_HOST" in os.environ:
+        log.warning(
+            "KURA_SYNC_HOST is ignored now: devices on the local network can "
+            "connect (KURA_LAN=0 keeps Kura on this PC only)."
+        )
     store = Store(settings.data_dir / "kura.db")
     import_legacy_token(store, settings.data_dir)
     name = socket.gethostname()

@@ -2,13 +2,15 @@
 
 Requests from the loopback address need no token; any other request needs
 `Authorization: Bearer <device token>` of a paired device, except `POST /api/pair`,
-which trades a one-time pairing code for that token. Managing pairing and devices
+which trades a one-time pairing code for that token, and `POST /api/hello`, where
+the PC proves who it is before a phone sends its token. Managing pairing and devices
 is loopback only. The contract is in odd/tasks/phase-4-connection.md. Browsers add an `Origin` header to
 cross-site requests, so a loopback request from a page that is not one of our
 apps is refused: a random web page cannot drive the API through the user's
 browser.
 """
 
+import hmac
 import ipaddress
 import json
 import os
@@ -50,8 +52,10 @@ LEGACY_DEVICE_NAME = "Legacy device"
 MAX_FAILED_PAIRINGS = 5
 PAIRING_BLOCK = timedelta(minutes=5)
 MAX_DEVICE_NAME = 100
-# Pairing bodies are tiny; this one route is open to the LAN, so cap what it reads.
+# Pairing and hello bodies are tiny and open to the LAN, so cap what they read.
 MAX_PAIR_BODY = 4096
+OPEN_POSTS = frozenset({"/api/pair", "/api/hello"})
+NONCE_LENGTHS = range(16, 129)
 MAX_PREVIEW_TEXT = 500
 # A cut address is a broken one, and image CDN links are long: over this, drop it.
 MAX_THUMBNAIL_URL = 2048
@@ -158,7 +162,7 @@ class AuthMiddleware:
                 await self.app(scope, receive, send)
                 return
             response = JSONResponse({"error": "forbidden_origin"}, status_code=403)
-        elif scope["method"] == "POST" and scope["path"] == "/api/pair":
+        elif scope["method"] == "POST" and scope["path"] in OPEN_POSTS:
             await self.app(scope, receive, send)
             return
         else:
@@ -181,6 +185,18 @@ def is_text(value: object) -> bool:
     except UnicodeEncodeError:
         return False
     return True
+
+
+def local_address(scope: Scope) -> str | None:
+    """`host:port` of the socket that accepted this connection, IPv4 as IPv4.
+
+    Signed into the hello proof, so an impostor relaying it from another address
+    is found out. Never taken from the Host header, which the caller chooses.
+    """
+    host, port = scope.get("server") or (None, None)
+    if not host or port is None:
+        return None
+    return f"{host.removeprefix('::ffff:')}:{port}"
 
 
 class PairingLimiter:
@@ -304,6 +320,29 @@ def create_app(
             status_code=201,
         )
 
+    async def hello(request: Request) -> Response:
+        body = await small_body_of(request)
+        if body is False:
+            return error("too_large", 413)
+        body = body or {}
+        device_id, nonce = body.get("device_id"), body.get("nonce")
+        address = local_address(request.scope)
+        if (
+            address is None
+            or not is_text(device_id)
+            or not is_text(nonce)
+            or len(nonce) not in NONCE_LENGTHS
+        ):
+            return error("invalid_body", 400)
+        token_hash = await run_in_threadpool(store.device_token_hash, device_id)
+        if token_hash is None:
+            return error("unknown_device", 404)
+        pc_id = store.pc_id
+        proof = hmac.new(
+            bytes.fromhex(token_hash), f"{nonce}:{pc_id}:{address}".encode(), "sha256"
+        ).hexdigest()
+        return JSONResponse({"pc_id": pc_id, "proof": proof})
+
     async def list_devices(request: Request) -> Response:
         devices = await run_in_threadpool(store.list_devices)
         return JSONResponse({"devices": devices})
@@ -409,6 +448,7 @@ def create_app(
         Route("/api/pairing/info", loopback_only(pairing_info), methods=["GET"]),
         Route("/api/pairing", loopback_only(create_pairing), methods=["POST"]),
         Route("/api/pair", pair, methods=["POST"]),
+        Route("/api/hello", hello, methods=["POST"]),
         Route("/api/devices", loopback_only(list_devices), methods=["GET"]),
         Route("/api/devices/{id}", loopback_only(revoke_device), methods=["DELETE"]),
         Route("/api/items", create_item, methods=["POST"]),
@@ -449,7 +489,7 @@ def _check_capture(body: dict[str, Any]) -> str | None:
     if not isinstance(body.get("url"), str):
         return "invalid_url"
     for field in PREVIEW_COLUMNS:
-        if body.get(field) is not None and not isinstance(body[field], str):
+        if body.get(field) is not None and not is_text(body[field]):
             return f"invalid_{field}"
     return None
 
