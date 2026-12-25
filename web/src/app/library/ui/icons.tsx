@@ -148,27 +148,32 @@ export function SourceIcon({ source, className = "size-[15px]" }: { source: stri
 
 /** The pixel storehouse mark, one string per row. */
 const MARK = [
-  "......X......",
-  "....XXXXX....",
-  "..XXXXXXXXX..",
-  "XXXXXXXXXXXXX",
-  ".X.........X.",
-  ".X.XXXXXXX.X.",
-  ".X.........X.",
-  ".X.XXXXXXX.X.",
-  ".X.........X.",
-  ".X.XXXXXXX.X.",
-  ".X.........X.",
-  ".XXXXXXXXXXX.",
+  ".........X.........",
+  "........XXX........",
+  ".......XXXXX.......",
+  ".....XXXXXXXXX.....",
+  "...XXXXXXXXXXXXX...",
+  ".XXXXXXXXXXXXXXXXX.",
+  "XX...............XX",
+  "X..XXXXXXXXXXXXX..X",
+  "...XX.........XX...",
+  "...X..XXXXXXX..X...",
+  "...X...........X...",
+  "...X..XXXXXXX..X...",
+  "...X...........X...",
+  "...X..XXXXXXX..X...",
+  "...X...........X...",
+  "...X..XXXXXXX..X...",
+  ".XXXXXXXXXXXXXXXXX.",
 ];
 const MARK_RECTS = MARK.flatMap((row, y) => [...row].flatMap((cell, x) => (cell === "X" ? [{ x, y }] : [])));
 
 export function Mark({ size = 22 }: { size?: number }) {
   return (
     <svg
-      viewBox="0 0 13 12"
+      viewBox="0 0 19 17"
       width={size}
-      height={Math.round((size * 12) / 13)}
+      height={Math.round((size * 17) / 19)}
       fill="currentColor"
       shapeRendering="crispEdges"
       aria-hidden="true"

@@ -78,7 +78,7 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices }: Sideba
     >
       <span className="k-indicator" aria-hidden="true" />
       <div className="k-brand">
-        <Mark size={24} />
+        <Mark size={28} />
         <span className="k-wordmark k-fade">{ES.appName}</span>
       </div>
       {nav("all", ES.nav.all, <Icon name="all" />, spaces?.all_count)}

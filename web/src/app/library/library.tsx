@@ -324,6 +324,7 @@ export function Library() {
   const flipState = useRef<Flip.FlipState | null>(null);
   const flipping = useRef<gsap.core.Timeline | null>(null);
   const leaving = useRef(new Map<string, { rect: DOMRect; node: HTMLElement }>());
+  const filtering = useRef(false);
   /** Called from the filter handlers, before the state changes, to remember where each tile was. */
   const rememberTiles = () => {
     flipping.current?.progress(1).kill();
@@ -335,8 +336,10 @@ export function Library() {
       const above = anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
       if (above < 0) scroller.scrollTop += above - 12;
     }
+    if (prefersReducedMotion()) return;
+    filtering.current = true;
     const current = bento.current?.querySelectorAll<HTMLElement>(".k-tile");
-    if (prefersReducedMotion() || !current?.length) return;
+    if (!current?.length) return; // coming from an empty result: everything that shows up enters
     flipState.current = Flip.getState(current);
     // Keep a copy of every tile where it sits now: the ones the new filter drops leave from there.
     leaving.current = new Map(
@@ -344,14 +347,17 @@ export function Library() {
     );
   };
   useLayoutEffect(() => {
+    if (!filtering.current) return;
+    filtering.current = false;
     const state = flipState.current;
     flipState.current = null;
-    if (!state) return;
     flipping.current?.progress(1).kill();
+    const phone = isPhoneLayout();
     // Tiles the filter removed: a fixed copy at their old place shrinks and fades out.
     const present = new Set(Array.from(tiles(), (tile) => tile.dataset.flipId));
     for (const [id, { rect, node }] of leaving.current) {
-      if (present.has(id)) continue;
+      // Only tiles on screen get a leaving copy; the rest just go.
+      if (present.has(id) || rect.bottom < 0 || rect.top > window.innerHeight) continue;
       Object.assign(node.style, {
         position: "fixed", left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`,
         margin: "0", zIndex: "5", pointerEvents: "none",
@@ -362,12 +368,28 @@ export function Library() {
     leaving.current = new Map();
     // Tiles stay in the grid (no absolute positioning): an interrupted reflow can never leave
     // them floating over the cards above.
+    const enter = (targets: Element[], delay: number) =>
+      gsap.fromTo(
+        targets.slice(0, phone ? 6 : 16),
+        { opacity: 0, y: 18, scale: 0.94 },
+        { opacity: 1, y: 0, scale: 1, duration: phone ? 0.36 : 0.45, ease: "power3.out", delay, stagger: 0.04, clearProps: "transform,opacity" },
+      );
+    // An empty result: its message fades in where the tiles were.
+    const empty = main.current?.querySelector(".k-empty");
+    if (empty?.textContent) gsap.fromTo(empty, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.35, delay: 0.18, ease: "power2.out" });
+    if (!state) {
+      // From an empty result there is nothing to glide: the new tiles enter in a short wave.
+      const tl = gsap.timeline();
+      tl.add(enter(Array.from(tiles()), 0.05));
+      flipping.current = tl;
+      return;
+    }
     flipping.current = Flip.from(state, {
       targets: tiles(),
-      duration: 0.55,
+      duration: phone ? 0.45 : 0.55,
       ease: "power3.inOut",
       stagger: 0.012,
-      onEnter: (entering) => gsap.fromTo(entering, { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.45, delay: 0.15 }),
+      onEnter: (entering) => enter(entering, 0.15),
     });
   }, [source, tag, when]);
   // Resizing the window mid-reflow: finish it at once so the grid lays out cleanly.
@@ -413,7 +435,7 @@ export function Library() {
         <Sidebar spaces={spaces} view={view} onView={goTo} status={pcStatus(health, now)} now={now} onDevices={desktop ? () => setPanel("devices") : null} />
         <main ref={main} className="k-main">
           <div className="k-phone-only" style={{ alignItems: "center", gap: 10, marginBottom: 14 }}>
-            <Mark size={22} />
+            <Mark size={26} />
             <span className="k-wordmark">{ES.appName}</span>
           </div>
           <header className="k-header">
