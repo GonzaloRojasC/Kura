@@ -184,6 +184,7 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
         lan_addresses=addresses,
         thumbs=thumbs,
         vectors=vectors,
+        agent=_build_agent(settings, store, vectors),
     )
     sockets = open_sockets(settings.port, settings.lan)
     # No proxy in front: never let a header change who the client appears to be.
@@ -219,6 +220,24 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
         for close in cleanup:
             close()
         store.close()
+
+
+def _build_agent(settings: Settings, store: Store, vectors):
+    """The library agent asks the same models as the summaries, cheapest first."""
+    from .agent import AgentSdkAnswerer, LibraryAgent, OpenAICompatibleAnswerer
+
+    models = []
+    if settings.llm_base_url and settings.llm_model:
+        models.append(
+            OpenAICompatibleAnswerer(
+                base_url=settings.llm_base_url,
+                api_key=settings.llm_api_key,
+                model=settings.llm_model,
+                timeout=settings.llm_timeout,
+            )
+        )
+    models.append(AgentSdkAnswerer())
+    return LibraryAgent(store, vectors, models)
 
 
 def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags=None):

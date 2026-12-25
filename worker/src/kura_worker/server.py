@@ -14,6 +14,7 @@ browser.
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import secrets
 import socket
@@ -48,7 +49,10 @@ from .thumbs import ThumbnailStore
 from .urls import InvalidUrlError
 from .vault import VaultError, export_vault, import_vault
 
+log = logging.getLogger(__name__)
+
 if TYPE_CHECKING:
+    from .agent import LibraryAgent
     from .embeddings import VectorIndex
 
 ALLOWED_ORIGINS = [
@@ -263,6 +267,7 @@ def create_app(
     thumbs: ThumbnailStore | None = None,
     downloads_dir: Path | None = None,
     vectors: "VectorIndex | None" = None,
+    agent: "LibraryAgent | None" = None,
 ) -> Starlette:
     """Builds the API over `store`. Handlers run store calls in the threadpool."""
     name = computer_name or socket.gethostname()
@@ -597,6 +602,44 @@ def create_app(
         tag = value.strip().lower()
         return tag if 0 < len(tag) <= 50 else None
 
+    async def ask(request: Request) -> Response:
+        if agent is None:
+            return error("agent_unavailable", 503)
+        body = await body_of(request) or {}
+        question = body.get("question")
+        tags = body.get("tags", [])
+        space = body.get("space")
+        if (
+            not isinstance(question, str)
+            or not question.strip()
+            or len(question) > 500
+            or not isinstance(tags, list)
+            or not all(tag_of(t) for t in tags)
+            or (space is not None and space != INBOX and _valid_uuid(space) is None)
+        ):
+            return error("invalid_question", 400)
+        try:
+            answer = await run_in_threadpool(
+                lambda: agent.ask(
+                    question.strip(), space=space, tags=[tag_of(t) for t in tags]
+                )
+            )
+        except Exception:
+            log.exception("The library agent could not answer")
+            return error("agent_unavailable", 502)
+        return JSONResponse(
+            {
+                "answer": answer.text,
+                "sources": answer.sources,
+                "full_text": answer.full_text,
+                "provider": answer.provider,
+                "tokens": {
+                    "input": answer.input_tokens,
+                    "output": answer.output_tokens,
+                },
+            }
+        )
+
     async def tag_suggestions(request: Request) -> Response:
         found = await run_in_threadpool(store.tag_suggestions)
         return JSONResponse({"suggestions": found})
@@ -643,6 +686,7 @@ def create_app(
         Route("/api/usage", loopback_only(token_usage), methods=["GET"]),
         Route("/api/tags/suggestions", loopback_only(tag_suggestions), methods=["GET"]),
         Route("/api/tags/merge", loopback_only(merge_tags), methods=["POST"]),
+        Route("/api/ask", loopback_only(ask), methods=["POST"]),
         Route("/api/tags/dismiss", loopback_only(dismiss_tag), methods=["POST"]),
         Route("/api/pairing/info", loopback_only(pairing_info), methods=["GET"]),
         Route("/api/pairing", loopback_only(create_pairing), methods=["POST"]),
