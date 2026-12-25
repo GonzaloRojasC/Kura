@@ -28,6 +28,7 @@ import { VaultActions } from "./vault";
 import { SpaceActions, SpacesList } from "./spaces";
 import { SyncBar } from "./sync-bar";
 import { Backdrop } from "./ui/backdrop";
+import { Bento } from "./ui/bento";
 import { CreateForm, CreateMenu } from "./ui/create-menu";
 import { Detail } from "./ui/detail";
 import { ItemMenu, type MenuAt } from "./ui/item-menu";
@@ -506,11 +507,11 @@ export function Library() {
             {visible.length === 0 ? (
               <p className="k-empty">{list.loading && shown.length === 0 ? "" : emptyText}</p>
             ) : (
-              <div className="k-bento">
-                {visible.map((item) => (
-                  <Tile key={item.id} item={item} now={now} waiting={waiting(item)} onOpen={openTile} onMenu={openMenu} />
-                ))}
-              </div>
+              <Bento items={visible}>
+                {(item, area) => (
+                  <Tile key={item.id} item={item} now={now} waiting={waiting(item)} onOpen={openTile} onMenu={openMenu} area={area} />
+                )}
+              </Bento>
             )}
           </div>
         </main>

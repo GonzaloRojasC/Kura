@@ -24,10 +24,12 @@ interface TileProps {
   onOpen: (item: Item) => void;
   /** Right click or long press: quick actions at the pointer. */
   onMenu: (item: Item, x: number, y: number) => void;
+  /** Where the bento packer put it; without one the CSS default spans apply. */
+  area?: CSSProperties;
 }
 
 /** One link in the bento grid; its shape comes from the URL alone. */
-export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
+export function Tile({ item, now, waiting, onOpen, onMenu, area }: TileProps) {
   const shape = tileShape(item);
   const title = item.title || hostOf(item.url) || item.url;
   const { src: thumb, onError: thumbFailed } = useThumb(item);
@@ -36,7 +38,7 @@ export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
     (x, y) => onMenu(item, x, y),
   );
 
-  if (item.status === "processing") return <LoadingTile shape={shape} item={item} onOpen={() => onOpen(item)} />;
+  if (item.status === "processing") return <LoadingTile shape={shape} item={item} area={area} onOpen={() => onOpen(item)} />;
 
   const gone = availability(item);
   const badge = gone ? (
@@ -79,7 +81,7 @@ export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
 
   if (!thumb || shape === "article") {
     const tone = coverTone(hostOf(item.url));
-    const style = { "--c1": tone.base, "--c2": tone.accent } as CSSProperties;
+    const style = { "--c1": tone.base, "--c2": tone.accent, ...area } as CSSProperties;
     return (
       <button
         type="button"
@@ -104,7 +106,7 @@ export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
   }
 
   return (
-    <button type="button" className={`k-tile ${shape}`} data-flip-id={item.id} {...press} aria-label={title}>
+    <button type="button" className={`k-tile ${shape}`} data-flip-id={item.id} style={area} {...press} aria-label={title}>
       {/* eslint-disable-next-line @next/next/no-img-element -- remote thumbnails in a static export. */}
       <img className="k-thumb" src={thumb} onError={thumbFailed} alt="" loading="lazy" referrerPolicy="no-referrer" />
       <span className="k-src">
@@ -120,7 +122,7 @@ export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
 }
 
 /** A link the PC is processing: a dark card at its final size with a warm glow that breathes. */
-function LoadingTile({ shape, item, onOpen }: { shape: string; item: Item; onOpen: () => void }) {
+function LoadingTile({ shape, item, area, onOpen }: { shape: string; item: Item; area?: CSSProperties; onOpen: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
   useGSAP(
     () => {
@@ -133,7 +135,7 @@ function LoadingTile({ shape, item, onOpen }: { shape: string; item: Item; onOpe
     { scope: ref },
   );
   return (
-    <button ref={ref} type="button" className={`k-tile loading ${shape}`} data-flip-id={item.id} onClick={onOpen} aria-label={item.title ?? item.url} aria-busy="true">
+    <button ref={ref} type="button" className={`k-tile loading ${shape}`} data-flip-id={item.id} style={area} onClick={onOpen} aria-label={item.title ?? item.url} aria-busy="true">
       <span className="k-glow g1" />
       <span className="k-glow g2" />
       <span className="k-src">
