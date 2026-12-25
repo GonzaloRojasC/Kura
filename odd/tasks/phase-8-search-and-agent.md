@@ -1,0 +1,37 @@
+# Phase 8 — Smart search and the agent
+
+Objective: find any saved link by meaning without spending tokens, keep one clean Spanish tag vocabulary, and ask questions over the library through a layered agent that spends as few tokens as possible.
+Branch: `main` (trunk-based, push after each verified commit). Delivery: work-unit commits. Test runners: `cd worker && uv run --no-sync pytest -q`; `cd web && npx vitest run`, `npx eslint src`, `npx tsc --noEmit`, `npm run build`.
+
+## Specs
+
+- S1 (roadmap S21) — Embeddings and hybrid search on the PC: "FTS5 words + local multilingual embeddings (`sqlite-vec`), no tokens per search."
+  - Model: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` through fastembed (ONNX, CPU, 384 dims, ~240 MB downloaded once into the Kura data folder).
+  - Each processed item gets one vector (title + summary + tags + key points); existing items are backfilled while the queue is idle.
+  - Library search merges FTS5 and vector results (reciprocal rank fusion); with no model yet, search falls back to FTS5 alone.
+- S2 (roadmap S20) — Tag vocabulary in Spanish: "El idioma de las etiquetas también creo que es ajustable, pero vamos a empezar con solo español."
+  - Canonical tags in Spanish regardless of the content language; the model gets the existing tag list and reuses it.
+  - A new tag is compared locally (embeddings) with existing ones: near-identical ones merge automatically, doubtful ones become suggestions; merges are kept as aliases.
+  - One-time pass to unify existing tags. Target vocabulary: about 100–300 tags.
+- S3 (roadmap S22) — Layered-search agent: "me gusta la idea que ya habíamos formulado, que sería la de una gente con búsqueda en capas."
+  - Local retrieval (0 tokens) → summaries of the top 5–8 results → full text only when needed, filtered by spaces and tags.
+  - The answer cites the links it used. The LLM wiki is out of the plan.
+- S4 (roadmap S23) — Token measurement: "record the tokens each summary and agent answer uses; clean transcripts (timestamps, repeated lines) before summarizing."
+
+## Tasks
+
+| ID | Specs | Route | Status | Commit |
+|---|---|---|---|---|
+| T1 | S4 | inline | pending | |
+| T2 | S1 | inline | pending | |
+| T3 | S2 | inline | pending | |
+| T4 | S3 | inline | pending | |
+| T5 | S1–S4 | inline | pending (builds, device check, docs) | |
+
+Route evidence: one sequential feature, each task builds on the previous one (T3 needs T2's embeddings, T4 needs T2's retrieval and T1's token log), so no parallel writer units. Risk: T2 adds dependencies (fastembed, sqlite-vec) — item 5, gets an independent check.
+
+## Log
+
+- L1 (2026-12-25, user): "mira la idea es que se abarque todo el espacio con los paneles, no se muy bien como arreglar eso porque se tienen tamaños predefinidos, prueba ajustarlo, sino continua con lo faltante y pasa a la siguiente fase"
+- L2: Bento packing landed first (30be13d). Phase 8 opened from roadmap S20–S23.
+- L3: Feasibility on this PC: fastembed + sqlite-vec v0.1.9 load under Python 3.12 on Windows; model load ~23 s cold, ~240 MB. Nearest-neighbour checks: aprendizaje-automático ↔ machine-learning 0.877, time-series ↔ series-temporales 0.856, tutorial ↔ tutorial-para-principiantes 0.878, unrelated tags < 0.36. A generic tag and its narrower form score as high as true synonyms, so auto-merge needs a high bar (≥ 0.93) and the 0.80–0.93 band goes to suggestions.
