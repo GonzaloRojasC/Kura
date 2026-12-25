@@ -45,8 +45,9 @@
 .k-app { position: relative; z-index: 1; display: flex; gap: 12px; height: 100dvh; padding: 12px; }
 .k-main { flex: 1; min-width: 0; overflow-y: auto; border-radius: 22px; padding: 0 6px 110px; scrollbar-width: thin; }
 @media (max-width: 767px), (hover: none) and (max-height: 600px) {
-  .k-app { padding: 0; }
-  .k-main { padding: calc(var(--sat) + 16px) calc(var(--sar) + 16px) calc(var(--sab) + 120px) calc(var(--sal) + 16px); border-radius: 0; }
+  /* Like the desktop title bar: the status bar shows the app background and the list scrolls below it. */
+  .k-app { padding: var(--sat) 0 0; }
+  .k-main { padding: 16px calc(var(--sar) + 16px) calc(var(--sab) + 120px) calc(var(--sal) + 16px); border-radius: 0; }
 }
 
 /* ---------- Sidebar (desktop) ---------- */
@@ -316,15 +317,6 @@
 /* View title letters, animated in by GSAP. */
 .k-title .k-char { display: inline-block; will-change: transform; }
 .k-title .k-word { display: inline-block; white-space: nowrap; }
-
-/* Phone: a band of the app background behind the status bar, so scrolled content never sits under the clock. */
-@media (max-width: 767px), (hover: none) and (max-height: 600px) {
-  .k-app::before {
-    content: ""; position: fixed; z-index: 29; top: 0; left: 0; right: 0; height: calc(var(--sat) + 14px); pointer-events: none;
-    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-    -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent); mask-image: linear-gradient(to bottom, #000 60%, transparent);
-  }
-}
 
 /* Create forms: room between the field and its buttons. */
 .k-create-form { display: flex; flex-direction: column; gap: 14px; }
