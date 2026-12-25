@@ -17,6 +17,8 @@ export interface Item {
   summary: string | null;
   key_points: string[];
   tags: string[];
+  /** The spaces it is in, in the order they were added; none means Inbox. */
+  space_ids: string[];
   content_type: string | null;
   language: string | null;
   metadata: Record<string, unknown>;
@@ -24,6 +26,22 @@ export interface Item {
   updated_at: string;
   processed_at: string | null;
   rev: number;
+}
+
+/** A group of links the owner makes by hand. */
+export interface Space {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  rev: number;
+}
+
+export interface SpaceList {
+  /** Ordered by name. */
+  spaces: (Space & { item_count: number })[];
+  inbox_count: number;
+  all_count: number;
 }
 
 export interface Tombstone {
@@ -58,6 +76,10 @@ export interface PairedDevice {
 export interface SyncChanges {
   items: Item[];
   deleted: Tombstone[];
+  /** Spaces created or renamed. */
+  spaces?: Space[];
+  /** Ids of deleted spaces. */
+  deleted_spaces?: string[];
 }
 
 export interface SyncResult extends SyncChanges {
@@ -68,6 +90,8 @@ export interface SyncResult extends SyncChanges {
 export interface ListOptions {
   q?: string;
   limit?: number;
+  /** `"inbox"` or a space id; every item when absent. */
+  space?: string;
 }
 
 export interface CaptureResult {
@@ -91,6 +115,13 @@ export interface KuraBackend {
   capture(url: string): Promise<CaptureResult>;
   retry(id: string): Promise<Item>;
   remove(id: string): Promise<void>;
+  listSpaces(): Promise<SpaceList>;
+  createSpace(name: string): Promise<Space>;
+  renameSpace(id: string, name: string): Promise<Space>;
+  /** Removes the space only: its items stay, in the Inbox if they have no other. */
+  deleteSpace(id: string): Promise<void>;
+  /** Replaces the item's spaces. */
+  setItemSpaces(itemId: string, spaceIds: string[]): Promise<Item>;
   /** Brings the local view up to date with the PC and returns what changed. */
   sync(): Promise<SyncResult>;
   /** Calls `onChange` with every change set (and `onError` on a failed attempt). Returns an unsubscribe. */

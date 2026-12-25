@@ -1,11 +1,12 @@
 import type { LocalStore, QueueEntry, StoreCommit } from "./local-store";
-import type { Item } from "./types";
+import type { Item, Space } from "./types";
 
 /** A `LocalStore` held in memory: the fake used by tests. */
 export class MemoryStore implements LocalStore {
   private readonly meta = new Map<string, string>();
   private readonly items = new Map<string, Item>();
   private readonly content = new Map<string, string>();
+  private readonly spaces = new Map<string, Space>();
   private queue: QueueEntry[] = [];
   private nextSeq = 1;
 
@@ -19,6 +20,10 @@ export class MemoryStore implements LocalStore {
 
   async getItem(id: string): Promise<Item | null> {
     return this.items.get(id) ?? null;
+  }
+
+  async listSpaces(): Promise<Space[]> {
+    return [...this.spaces.values()];
   }
 
   async listQueue(): Promise<QueueEntry[]> {
@@ -35,6 +40,8 @@ export class MemoryStore implements LocalStore {
       this.items.delete(id);
       this.content.delete(id);
     }
+    for (const space of change.putSpaces ?? []) this.spaces.set(space.id, space);
+    for (const id of change.removeSpaces ?? []) this.spaces.delete(id);
     for (const [id, md] of Object.entries(change.content ?? {})) {
       if (md === null) this.content.delete(id);
       else this.content.set(id, md);

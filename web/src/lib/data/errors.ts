@@ -9,6 +9,9 @@ export type KuraErrorCode =
   | "too_many_attempts"
   | "pairing_failed"
   | "unverified_pc"
+  | "invalid_name"
+  | "space_deleted"
+  | "invalid_space"
   | "network"
   | "server";
 
@@ -41,6 +44,12 @@ export function describeError(error: unknown): string {
         return "Only failed items can be retried.";
       case "unauthorized":
         return "Kura on this PC rejected the device token.";
+      case "invalid_name":
+        return "A space name needs 1 to 60 characters.";
+      case "space_deleted":
+        return "That space was deleted.";
+      case "invalid_space":
+        return "That space is not available. Try again.";
       case "not_configured":
         return "Set your PC address and device token in Settings first.";
       case "invalid_qr":

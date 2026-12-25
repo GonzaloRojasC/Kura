@@ -4,13 +4,17 @@
  * (`sqlite-store.ts`).
  */
 
-import type { Item } from "./types";
+import type { Item, Space } from "./types";
 
 /** A change made on the phone that the PC has not acknowledged yet. */
 export type QueueEntry =
   | { seq: number; kind: "capture"; id: string; url: string; captured_from: string; captured_at: string }
   | { seq: number; kind: "retry"; id: string }
-  | { seq: number; kind: "delete"; id: string };
+  | { seq: number; kind: "delete"; id: string }
+  | { seq: number; kind: "space_create"; id: string; name: string }
+  | { seq: number; kind: "space_rename"; id: string; name: string }
+  | { seq: number; kind: "space_delete"; id: string }
+  | { seq: number; kind: "membership"; item_id: string; space_id: string; op: "add" | "remove" };
 
 export type NewQueueEntry = QueueEntry extends infer E ? (E extends QueueEntry ? Omit<E, "seq"> : never) : never;
 
@@ -18,6 +22,9 @@ export type NewQueueEntry = QueueEntry extends infer E ? (E extends QueueEntry ?
 export interface StoreCommit {
   put?: Item[];
   remove?: string[];
+  putSpaces?: Space[];
+  /** Space ids to drop; the items' `space_ids` are the caller's to update. */
+  removeSpaces?: string[];
   enqueue?: NewQueueEntry[];
   /** Queue entries (by `seq`) the PC acknowledged. */
   dequeue?: number[];
@@ -30,6 +37,7 @@ export interface LocalStore {
   getMeta(key: string): Promise<string | null>;
   listItems(): Promise<Item[]>;
   getItem(id: string): Promise<Item | null>;
+  listSpaces(): Promise<Space[]>;
   /** Queued changes, oldest first. */
   listQueue(): Promise<QueueEntry[]>;
   getContent(id: string): Promise<string | null>;

@@ -16,6 +16,7 @@ export function item(id: string, createdAt: string, extra: Partial<Item> = {}): 
     summary: null,
     key_points: [],
     tags: [],
+    space_ids: [],
     content_type: null,
     language: null,
     metadata: {},

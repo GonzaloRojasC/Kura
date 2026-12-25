@@ -7,14 +7,16 @@
  * Schema: `items` keeps each item's light fields as JSON next to its id, rev
  * and creation time; `queue` holds changes the PC has not acknowledged yet;
  * `meta` holds settings, `last_rev` and `last_synced_at`; `content` keeps each
- * item's full text apart, so listing stays light. Every statement is `IF NOT
- * EXISTS`, so an older database gains new tables on open.
+ * item's full text apart, so listing stays light; `spaces` holds the spaces (an
+ * item's memberships are the `space_ids` in its JSON). Every statement is `IF NOT
+ * EXISTS`, so an older database gains new tables on open, and rows written
+ * before spaces read as being in none.
  */
 
 import type { SQLiteDBConnection } from "@capacitor-community/sqlite";
 
 import type { LocalStore, NewQueueEntry, QueueEntry, StoreCommit } from "./local-store";
-import type { Item } from "./types";
+import type { Item, Space } from "./types";
 
 const DB_NAME = "kura";
 
@@ -36,6 +38,10 @@ CREATE TABLE IF NOT EXISTS queue (
 CREATE TABLE IF NOT EXISTS content (
   id TEXT PRIMARY KEY NOT NULL,
   md TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS spaces (
+  id TEXT PRIMARY KEY NOT NULL,
+  json TEXT NOT NULL
 );
 `;
 
@@ -59,13 +65,19 @@ export class SqliteStore implements LocalStore {
   async listItems(): Promise<Item[]> {
     const db = await this.db();
     const { values } = await db.query("SELECT json FROM items");
-    return (values ?? []).map((row) => JSON.parse(row.json) as Item);
+    return (values ?? []).map((row) => parseItem(row.json));
   }
 
   async getItem(id: string): Promise<Item | null> {
     const db = await this.db();
     const { values } = await db.query("SELECT json FROM items WHERE id = ?", [id]);
-    return values?.[0] ? (JSON.parse(values[0].json) as Item) : null;
+    return values?.[0] ? parseItem(values[0].json) : null;
+  }
+
+  async listSpaces(): Promise<Space[]> {
+    const db = await this.db();
+    const { values } = await db.query("SELECT json FROM spaces");
+    return (values ?? []).map((row) => JSON.parse(row.json) as Space);
   }
 
   async listQueue(): Promise<QueueEntry[]> {
@@ -92,6 +104,10 @@ export class SqliteStore implements LocalStore {
       set.push({ statement: "DELETE FROM items WHERE id = ?", values: [id] });
       set.push({ statement: "DELETE FROM content WHERE id = ?", values: [id] });
     }
+    for (const space of change.putSpaces ?? []) {
+      set.push({ statement: "INSERT OR REPLACE INTO spaces (id, json) VALUES (?, ?)", values: [space.id, JSON.stringify(space)] });
+    }
+    for (const id of change.removeSpaces ?? []) set.push({ statement: "DELETE FROM spaces WHERE id = ?", values: [id] });
     for (const [id, md] of Object.entries(change.content ?? {})) {
       set.push(
         md === null
@@ -111,6 +127,10 @@ export class SqliteStore implements LocalStore {
     // One transaction: a sync interrupted halfway leaves the previous state.
     await db.executeSet(set, true);
   }
+}
+
+function parseItem(json: string): Item {
+  return { space_ids: [], ...JSON.parse(json) } as Item;
 }
 
 async function open(): Promise<SQLiteDBConnection> {

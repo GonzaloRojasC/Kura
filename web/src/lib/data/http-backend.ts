@@ -1,4 +1,5 @@
 import { KuraError, type KuraErrorCode } from "./errors";
+import { spaceName } from "./spaces";
 import type {
   CaptureResult,
   Health,
@@ -8,6 +9,8 @@ import type {
   ListOptions,
   PairedDevice,
   PairingCode,
+  Space,
+  SpaceList,
   SyncResult,
 } from "./types";
 
@@ -45,6 +48,7 @@ export class HttpBackend implements KuraBackend {
   async listItems(options: ListOptions = {}): Promise<Item[]> {
     const params = new URLSearchParams();
     if (options.q) params.set("q", options.q);
+    if (options.space) params.set("space", options.space);
     params.set("limit", String(options.limit ?? DEFAULT_LIMIT));
     const body = await this.request<{ items: Item[] }>("GET", `/api/items?${params}`);
     return body.items;
@@ -69,6 +73,29 @@ export class HttpBackend implements KuraBackend {
 
   async remove(id: string): Promise<void> {
     await this.request<void>("DELETE", `/api/items/${encodeURIComponent(id)}`);
+  }
+
+  listSpaces(): Promise<SpaceList> {
+    return this.request<SpaceList>("GET", "/api/spaces");
+  }
+
+  async createSpace(name: string): Promise<Space> {
+    const body = { name: spaceName(name), id: crypto.randomUUID() };
+    return (await this.request<{ space: Space }>("POST", "/api/spaces", body)).space;
+  }
+
+  async renameSpace(id: string, name: string): Promise<Space> {
+    const body = { name: spaceName(name) };
+    return (await this.request<{ space: Space }>("PATCH", `/api/spaces/${encodeURIComponent(id)}`, body)).space;
+  }
+
+  async deleteSpace(id: string): Promise<void> {
+    await this.request<void>("DELETE", `/api/spaces/${encodeURIComponent(id)}`);
+  }
+
+  async setItemSpaces(itemId: string, spaceIds: string[]): Promise<Item> {
+    const path = `/api/items/${encodeURIComponent(itemId)}/spaces`;
+    return (await this.request<{ item: Item }>("PUT", path, { space_ids: spaceIds })).item;
   }
 
   // --- pairing (loopback only: the desktop app) -------------------------
@@ -157,8 +184,14 @@ async function failure(response: Response): Promise<KuraError> {
     404: "not_found",
     409: "not_failed",
   };
-  const code =
-    apiError === "invalid_code" ? "invalid_code" : response.status === 429 ? "too_many_attempts" : known[response.status];
+  const named: Record<string, KuraErrorCode> = {
+    invalid_code: "invalid_code",
+    invalid_name: "invalid_name",
+    space_deleted: "space_deleted",
+    invalid_space: "invalid_space",
+    invalid_space_ids: "invalid_space",
+  };
+  const code = typeof apiError === "string" && Object.hasOwn(named, apiError) ? named[apiError] : response.status === 429 ? "too_many_attempts" : known[response.status];
   if (code) return new KuraError(code, typeof apiError === "string" ? apiError : code, response.status);
   return new KuraError("server", `Server error (${response.status})`, response.status);
 }

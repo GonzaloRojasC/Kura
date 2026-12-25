@@ -212,3 +212,71 @@ describe("HttpBackend subscribe", () => {
     }
   });
 });
+
+describe("HttpBackend spaces", () => {
+  const space = { id: "s1", name: "Recipes", created_at: "2026-12-12T10:00:00Z", updated_at: "2026-12-12T10:00:00Z", rev: 3 };
+  const sent = (call: ReturnType<typeof setup>["call"]) => {
+    const { url, init } = call();
+    return [init.method ?? "GET", url.replace("http://pc:8765", ""), init.body ? JSON.parse(String(init.body)) : undefined];
+  };
+
+  it("lists spaces with their counts", async () => {
+    const listing = { spaces: [{ ...space, item_count: 2 }], inbox_count: 1, all_count: 3 };
+    const { backend, call } = setup(reply(200, listing));
+
+    expect(await backend.listSpaces()).toEqual(listing);
+    expect(sent(call)).toEqual(["GET", "/api/spaces", undefined]);
+  });
+
+  it("creates a space with a client id and a trimmed name", async () => {
+    const { backend, call } = setup(reply(201, { space }));
+
+    expect(await backend.createSpace("  Recipes ")).toEqual(space);
+    const [method, path, body] = sent(call);
+    expect([method, path, body.name]).toEqual(["POST", "/api/spaces", "Recipes"]);
+    expect(body.id).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("renames and deletes a space", async () => {
+    const renamed = setup(reply(200, { space }));
+    expect(await renamed.backend.renameSpace("s/1", " Food ")).toEqual(space);
+    expect(sent(renamed.call)).toEqual(["PATCH", "/api/spaces/s%2F1", { name: "Food" }]);
+
+    const deleted = setup(reply(204));
+    await deleted.backend.deleteSpace("s1");
+    expect(sent(deleted.call)).toEqual(["DELETE", "/api/spaces/s1", undefined]);
+  });
+
+  it("replaces an item's spaces", async () => {
+    const { backend, call } = setup(reply(200, { item: a }));
+
+    expect(await backend.setItemSpaces("a", ["s1", "s2"])).toEqual(a);
+    expect(sent(call)).toEqual(["PUT", "/api/items/a/spaces", { space_ids: ["s1", "s2"] }]);
+  });
+
+  it.each([
+    ["inbox", "/api/items?space=inbox&limit=100"],
+    ["s1", "/api/items?space=s1&limit=100"],
+  ])("filters the list by %s", async (filter, path) => {
+    const { backend, call } = setup(reply(200, { items: [] }));
+    await backend.listItems({ space: filter });
+    expect(sent(call)[1]).toBe(path);
+  });
+
+  it.each([
+    [400, "invalid_name"],
+    [409, "space_deleted"],
+    [400, "invalid_space_ids", "invalid_space"],
+    [400, "invalid_space", "invalid_space"],
+  ])("types a %i %s answer", async (status, error, code = error) => {
+    const { backend } = setup(reply(status, { error }));
+    await expect(backend.createSpace("x")).rejects.toMatchObject({ code });
+  });
+
+  it("rejects an unusable name without calling the PC", async () => {
+    const { backend, fetchMock } = setup(reply(200, {}));
+    await expect(backend.createSpace("   ")).rejects.toMatchObject({ code: "invalid_name" });
+    await expect(backend.renameSpace("s1", "x".repeat(61))).rejects.toMatchObject({ code: "invalid_name" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

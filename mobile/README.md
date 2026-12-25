@@ -3,11 +3,17 @@
 A Capacitor 8 shell around the same web UI as the desktop app (`../web`, static export). The phone keeps its own SQLite copy of the library (including the full text, so it reads offline), queues what you save offline, and syncs with the PC when both are on the same Wi-Fi, like Anki.
 
 - Share sheet: Kura appears when you share a link (text/plain) from YouTube or a browser. Plugin: `@capgo/capacitor-share-target` 9 (its major version tracks Capacitor and it retains a share received before the UI starts).
-- Storage: `@capacitor-community/sqlite` (tables `items`, `content`, `queue`, `meta`).
+- Storage: `@capacitor-community/sqlite` (tables `items`, `spaces`, `content`, `queue`, `meta`).
 - Pairing: `@capacitor-mlkit/barcode-scanning` reads the QR (Google's scanner module; installed on first use if missing) and `@capacitor/device` names the device.
 - Discovery: `@devioarts/capacitor-mdns` (Android `NsdManager`) finds the PC's `_kura._tcp` service. `@capacitor/app` and `@capacitor/network` trigger syncs.
 - Link preview: title, image and author are read from the page (Open Graph, Twitter card, YouTube oEmbed) when you save a link; no AI.
 - HTTP: `CapacitorHttp` is enabled in `capacitor.config.json`, so `fetch` goes through native HTTP: no mixed-content or CORS block from the `https://localhost` WebView. The Android manifest allows cleartext HTTP to the PC (`scripts/patch-android.mjs`). The traffic is not encrypted, so sync only on a Wi-Fi you trust.
+
+## Inbox and Spaces
+
+Spaces are groups you make by hand; a link can be in several, and a link in none is in the Inbox. Deleting a space never deletes links. Tags stay automatic and separate.
+
+When you share a link to Kura it is saved first, then a sheet lists your spaces (with a field for a new one). Done adds the link to the chosen ones; closing the sheet leaves it in the Inbox. This works offline: space changes wait in the queue like shared links, and on sync the PC has the last word.
 
 ## Requirements
 

@@ -1,7 +1,7 @@
 /**
  * The Android data layer: a local copy of the library that works offline and
  * syncs with the PC, like Anki. The PC is the authority; the phone queues its
- * captures, retries and deletions and pushes them on sync, then pulls what is
+ * captures, retries, deletions and space changes and pushes them on sync, then pulls what is
  * newer than the last revision it saw, full text included. The PC is found by
  * pairing (QR) and followed on the Wi-Fi when its address changes; an address
  * nobody typed must prove it is that PC before it gets the token.
@@ -10,10 +10,11 @@
 import { KuraError } from "./errors";
 import { pcRequest, type FetchLike } from "./http-backend";
 import { isPairedPc, isPairingPc } from "./identity";
-import type { LocalStore, QueueEntry, StoreCommit } from "./local-store";
+import type { LocalStore, NewQueueEntry, QueueEntry, StoreCommit } from "./local-store";
 import { parsePairingQr } from "./pairing";
 import { normalizeAddress, type PcSettings } from "./pc-settings";
 import { PREVIEW_TIMEOUT_MS, type LinkPreview } from "./preview";
+import { byName, spaceName } from "./spaces";
 import { withTimeout } from "./timeout";
 import type {
   CaptureResult,
@@ -22,6 +23,8 @@ import type {
   ItemDetail,
   KuraBackend,
   ListOptions,
+  Space,
+  SpaceList,
   SyncResult,
   Tombstone,
 } from "./types";
@@ -34,6 +37,7 @@ const PAIR_TIMEOUT_MS = 5_000;
 const DISCOVER_LIMIT_MS = 6_000;
 /** Errors about the preview alone: the link itself can still be saved. */
 const PREVIEW_ERRORS = new Set(["invalid_title", "invalid_author", "invalid_thumbnail_url"]);
+const SPACES_ERROR = "invalid_space_ids";
 const UNVERIFIED_PC = "That address could not prove it is your paired PC. Scan the QR on your PC again.";
 const META = {
   address: "pc_address",
@@ -49,6 +53,8 @@ const META = {
   typed: "pc_address_typed",
   /** Set once a pull has included full text. */
   content: "content_synced",
+  /** Set once a pull has included spaces. */
+  spaces: "spaces_synced",
 } as const;
 
 export interface LocalBackendOptions {
@@ -76,9 +82,20 @@ export interface TypedSettings extends PcSettings {
 
 type PulledItem = Item & { content_md?: string | null };
 
+interface Answer {
+  id: string;
+  ok: boolean;
+  error?: string;
+}
+
 interface PushResponse {
   rev: number;
   results: {
+    /** The space arrays are absent from a PC that predates them. */
+    space_creates?: Answer[];
+    space_renames?: Answer[];
+    space_deletes?: Answer[];
+    memberships?: { item_id: string; space_id: string; ok: boolean; error?: string }[];
     captures: { id: string; item_id: string | null; duplicate: boolean; error?: string }[];
     retries: { id: string; ok: boolean }[];
     deletes: { id: string; ok: boolean }[];
@@ -101,6 +118,10 @@ export class LocalBackend implements KuraBackend {
   private readonly preview?: LocalBackendOptions["preview"];
   /** Previews still being read; a push waits for them (they time out). */
   private readonly enriching = new Set<Promise<void>>();
+  /** Phone ids the PC replaced with its own item, for a choice made after that. */
+  private readonly aliases = new Map<string, string>();
+  /** The last read-then-write of the store; the next one waits for it. */
+  private writing: Promise<unknown> = Promise.resolve();
 
   constructor(options: LocalBackendOptions) {
     this.store = options.store;
@@ -239,7 +260,13 @@ export class LocalBackend implements KuraBackend {
     const terms = fold(options.q ?? "")
       .split(/\s+/)
       .filter(Boolean);
-    const items = (await this.store.listItems()).sort(newestFirst);
+    let items = (await this.store.listItems()).sort(newestFirst);
+    if (options.space === "inbox") {
+      const known = new Set((await this.store.listSpaces()).map((space) => space.id));
+      items = items.filter((entry) => !entry.space_ids.some((id) => known.has(id)));
+    } else if (options.space) {
+      items = items.filter((entry) => entry.space_ids.includes(options.space!));
+    }
     const matching = terms.length
       ? items.filter((entry) => {
           const haystack = fold(
@@ -288,6 +315,7 @@ export class LocalBackend implements KuraBackend {
       summary: null,
       key_points: [],
       tags: [],
+      space_ids: [],
       content_type: null,
       language: null,
       metadata: {},
@@ -321,6 +349,81 @@ export class LocalBackend implements KuraBackend {
     this.announce({ rev: 0, items: [], deleted: [{ id, rev: Number.MAX_SAFE_INTEGER }] });
   }
 
+  // --- spaces -----------------------------------------------------------
+
+  async listSpaces(): Promise<SpaceList> {
+    const [spaces, items] = await Promise.all([this.store.listSpaces(), this.store.listItems()]);
+    const known = new Set(spaces.map((space) => space.id));
+    return {
+      spaces: spaces
+        .sort(byName)
+        .map((space) => ({ ...space, item_count: items.filter((entry) => entry.space_ids.includes(space.id)).length })),
+      inbox_count: items.filter((entry) => !entry.space_ids.some((id) => known.has(id))).length,
+      all_count: items.length,
+    };
+  }
+
+  async createSpace(name: string): Promise<Space> {
+    const stamp = this.now().toISOString();
+    const space: Space = { id: this.newId(), name: spaceName(name), created_at: stamp, updated_at: stamp, rev: 0 };
+    await this.store.commit({ putSpaces: [space], enqueue: [{ kind: "space_create", id: space.id, name: space.name }] });
+    this.announce({ rev: 0, items: [], deleted: [], spaces: [space] });
+    return space;
+  }
+
+  async renameSpace(id: string, name: string): Promise<Space> {
+    const trimmed = spaceName(name);
+    const next: Space = { ...(await this.requireSpace(id)), name: trimmed, updated_at: this.now().toISOString() };
+    await this.store.commit({ putSpaces: [next], enqueue: [{ kind: "space_rename", id, name: trimmed }] });
+    this.announce({ rev: 0, items: [], deleted: [], spaces: [next] });
+    return next;
+  }
+
+  async deleteSpace(id: string): Promise<void> {
+    await this.requireSpace(id);
+    const items = await this.exclusive(async () => {
+      const changed = without(await this.store.listItems(), new Set([id]));
+      await this.store.commit({ put: changed, removeSpaces: [id], enqueue: [{ kind: "space_delete", id }] });
+      return changed;
+    });
+    this.announce({ rev: 0, items, deleted: [], deleted_spaces: [id] });
+  }
+
+  async setItemSpaces(itemId: string, spaceIds: string[]): Promise<Item> {
+    const next = await this.exclusive(async () => {
+      const current = await this.store.getItem(itemId);
+      if (!current) throw new KuraError("not_found", "not_found", 404);
+      const known = new Set((await this.store.listSpaces()).map((space) => space.id));
+      const wanted = new Set(spaceIds.filter((id) => known.has(id)));
+      const removed = current.space_ids.filter((id) => !wanted.has(id));
+      const added = [...wanted].filter((id) => !current.space_ids.includes(id));
+      const item: Item = { ...current, space_ids: [...current.space_ids.filter((id) => wanted.has(id)), ...added] };
+      await this.store.commit({
+        put: [item],
+        enqueue: [...removed.map((id) => membership(itemId, id, "remove")), ...added.map((id) => membership(itemId, id, "add"))],
+      });
+      return item;
+    });
+    this.announce({ rev: next.rev, items: [next], deleted: [] });
+    return next;
+  }
+
+  /**
+   * What the share picker does once the link is saved: adds the chosen spaces,
+   * and a new one when `newName` is given. Never takes the item out of a space.
+   */
+  async fileItem(itemId: string, spaceIds: string[], newName = ""): Promise<void> {
+    const name = newName.trim() ? spaceName(newName) : null;
+    const chosen = name ? [...spaceIds, (await this.createSpace(name)).id] : spaceIds;
+    if (chosen.length === 0) return;
+    const id = this.aliases.get(itemId) ?? itemId;
+    const current = await this.store.getItem(id);
+    if (current) await this.setItemSpaces(id, [...current.space_ids, ...chosen]);
+    // The PC's copy of this link has not been pulled yet: queue the additions alone.
+    else if (this.aliases.has(itemId)) await this.store.commit({ enqueue: chosen.map((space) => membership(id, space, "add")) });
+    else throw new KuraError("not_found", "not_found", 404);
+  }
+
   /** One sync at a time: a second call shares the first one's result. */
   sync(): Promise<SyncResult> {
     this.syncing ??= this.runSync().then(
@@ -351,18 +454,33 @@ export class LocalBackend implements KuraBackend {
     for (const listener of this.listeners) listener.onChange(changes);
   }
 
+  private async requireSpace(id: string): Promise<Space> {
+    const found = (await this.store.listSpaces()).find((space) => space.id === id);
+    if (!found) throw new KuraError("not_found", "not_found", 404);
+    return found;
+  }
+
+  /** Runs one read-then-write of items at a time, so none overwrites another's. */
+  private exclusive<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.writing.then(run);
+    this.writing = result.catch(() => undefined);
+    return result;
+  }
+
   /** Reads the link's preview after it is saved; a failure just leaves it empty. */
   private enrich(id: string, url: string): void {
     if (!this.preview) return;
     const job: Promise<void> = withTimeout(this.preview(url), PREVIEW_TIMEOUT_MS)
-      .then(async (preview) => {
-        const current = await this.store.getItem(id);
-        // Deleted meanwhile, or already replaced by the PC's copy.
-        if (!current || current.rev !== 0) return;
-        const next: Item = { ...current, ...preview };
-        await this.store.commit({ put: [next] });
-        this.announce({ rev: 0, items: [next], deleted: [] });
-      })
+      .then((preview) =>
+        this.exclusive(async () => {
+          const current = await this.store.getItem(id);
+          // Deleted meanwhile, or already replaced by the PC's copy.
+          if (!current || current.rev !== 0) return;
+          const next: Item = { ...current, ...preview };
+          await this.store.commit({ put: [next] });
+          this.announce({ rev: 0, items: [next], deleted: [] });
+        }),
+      )
       .catch(() => undefined)
       .finally(() => this.enriching.delete(job));
     this.enriching.add(job);
@@ -405,74 +523,108 @@ export class LocalBackend implements KuraBackend {
 
   private async runSync(): Promise<SyncResult> {
     await this.followPc();
-    const replaced = await this.push();
-    // A phone that synced before it kept full text pulls everything once.
-    const hasText = await this.store.getMeta(META.content);
-    const since = hasText ? Number((await this.store.getMeta(META.rev)) ?? 0) : 0;
+    const { replaced, refused } = await this.push();
+    // A phone that synced before it kept full text or spaces pulls everything once.
+    const [hasText, hasSpaces] = await Promise.all([this.store.getMeta(META.content), this.store.getMeta(META.spaces)]);
+    const since = hasText && hasSpaces ? Number((await this.store.getMeta(META.rev)) ?? 0) : 0;
     const pulled = await this.pc<SyncResult & { items: PulledItem[] }>("GET", `/api/sync?since=${since}&content=1`);
+    const spaces = pulled.spaces ?? [];
+    const deletedSpaces = pulled.deleted_spaces ?? [];
 
-    const local = new Map((await this.store.listItems()).map((entry) => [entry.id, entry]));
-    const content: Record<string, string | null> = {};
-    const fresh: Item[] = [];
-    for (const { content_md, ...incoming } of pulled.items) {
-      const existing = local.get(incoming.id);
-      if (existing && existing.rev > incoming.rev) continue;
-      fresh.push(incoming);
-      if (content_md !== undefined) content[incoming.id] = content_md;
-    }
-    await this.store.commit({
-      put: fresh,
-      remove: pulled.deleted.map((tombstone) => tombstone.id),
-      content,
-      meta: {
-        [META.rev]: String(Math.max(since, pulled.rev)),
-        [META.synced]: this.now().toISOString(),
-        [META.content]: "1",
-      },
+    const items = await this.exclusive(async () => {
+      const local = new Map((await this.store.listItems()).map((entry) => [entry.id, entry]));
+      const content: Record<string, string | null> = {};
+      const fresh = new Map<string, Item>();
+      for (const { content_md, ...incoming } of pulled.items) {
+        const existing = local.get(incoming.id);
+        if (existing && existing.rev > incoming.rev) continue;
+        // The PC's memberships win; a PC without spaces says nothing about them.
+        fresh.set(incoming.id, { ...incoming, space_ids: incoming.space_ids ?? existing?.space_ids ?? [] });
+        if (content_md !== undefined) content[incoming.id] = content_md;
+      }
+      // A deleted space leaves every item, pulled now or not.
+      const current = [...new Map([...local, ...fresh]).values()];
+      for (const changed of without(current, new Set(deletedSpaces))) fresh.set(changed.id, changed);
+      await this.store.commit({
+        put: [...fresh.values()],
+        remove: pulled.deleted.map((tombstone) => tombstone.id),
+        putSpaces: spaces,
+        removeSpaces: deletedSpaces,
+        content,
+        meta: {
+          [META.rev]: String(Math.max(since, pulled.rev)),
+          [META.synced]: this.now().toISOString(),
+          [META.content]: "1",
+          [META.spaces]: "1",
+        },
+      });
+      return [...fresh.values()];
     });
     return {
       rev: pulled.rev,
-      items: fresh,
+      items,
       deleted: [...replaced, ...pulled.deleted],
+      spaces,
+      // Spaces the PC refused are gone here too.
+      deleted_spaces: [...new Set([...refused, ...deletedSpaces])],
     };
   }
 
-  /** Sends the queue; returns local placeholders the PC's own copy replaces. */
-  private async push(): Promise<Tombstone[]> {
+  /** Sends the queue; returns local placeholders the PC's own copy replaces, and the spaces it refused. */
+  private async push(): Promise<{ replaced: Tombstone[]; refused: string[] }> {
     await Promise.all(this.enriching);
     const queue = await this.store.listQueue();
-    if (queue.length === 0) return [];
+    if (queue.length === 0) return { replaced: [], refused: [] };
     const saved = new Map((await this.store.listItems()).map((entry) => [entry.id, entry]));
     const captures = queue.filter(isCapture);
+    const carried = (entry: CaptureEntry) => ({ ...captureFields(entry), ...spaceFields(saved.get(entry.id)) });
+    // The PC applies the arrays in a fixed order; the space ones are sent only when used.
     const body = {
-      captures: captures.map((entry) => ({ ...captureFields(entry), ...previewFields(saved.get(entry.id)) })),
+      ...optional("space_creates", queue.flatMap((e) => (e.kind === "space_create" ? [{ id: e.id, name: e.name }] : []))),
+      ...optional("space_renames", queue.flatMap((e) => (e.kind === "space_rename" ? [{ id: e.id, name: e.name }] : []))),
+      captures: captures.map((entry) => ({ ...carried(entry), ...previewFields(saved.get(entry.id)) })),
+      ...optional(
+        "memberships",
+        queue.flatMap((e) => (e.kind === "membership" ? [{ item_id: e.item_id, space_id: e.space_id, op: e.op }] : [])),
+      ),
       retries: queue.filter((e) => e.kind === "retry").map((e) => e.id),
       deletes: queue.filter((e) => e.kind === "delete").map((e) => e.id),
+      ...optional("space_deletes", queue.flatMap((e) => (e.kind === "space_delete" ? [{ id: e.id }] : []))),
     };
     const response = await this.pc<PushResponse>("POST", "/api/sync", body);
 
     const deleted = new Set(body.deletes);
     const results = new Map(response.results.captures.map((r) => [r.id, r]));
-    // A preview the PC cannot store must not cost the link: send it again bare.
-    const bare = captures.filter((e) => PREVIEW_ERRORS.has(results.get(e.id)?.error ?? "") && !deleted.has(e.id));
+    // A preview or spaces the PC cannot take must not cost the link: send it again without them.
+    const errorOf = (id: string) => results.get(id)?.error ?? "";
+    const bare = captures.filter(
+      (e) => (PREVIEW_ERRORS.has(errorOf(e.id)) || errorOf(e.id) === SPACES_ERROR) && !deleted.has(e.id),
+    );
     if (bare.length > 0) {
       const again = await this.pc<PushResponse>("POST", "/api/sync", {
-        captures: bare.map(captureFields),
+        captures: bare.map((e) => (errorOf(e.id) === SPACES_ERROR ? captureFields(e) : carried(e))),
         retries: [],
         deletes: [],
       });
       for (const result of again.results.captures) results.set(result.id, result);
     }
 
+    const { space_creates = [], space_renames = [], space_deletes = [], memberships = [] } = response.results;
     const acked = {
       retry: new Set(response.results.retries.map((r) => r.id)),
       delete: new Set(response.results.deletes.map((r) => r.id)),
+      space_create: new Set(space_creates.map((r) => r.id)),
+      space_rename: new Set(space_renames.map((r) => r.id)),
+      space_delete: new Set(space_deletes.map((r) => r.id)),
+      membership: new Set(memberships.map((r) => `${r.item_id} ${r.space_id}`)),
     };
     const dequeue: number[] = [];
     const replaced: Tombstone[] = [];
     for (const entry of queue) {
       if (entry.kind !== "capture") {
-        if (acked[entry.kind].has(entry.id)) dequeue.push(entry.seq);
+        // Answered is done, refused or not: the pull shows what the PC holds.
+        const key = entry.kind === "membership" ? `${entry.item_id} ${entry.space_id}` : entry.id;
+        if (acked[entry.kind].has(key)) dequeue.push(entry.seq);
         continue;
       }
       const result = results.get(entry.id);
@@ -480,11 +632,48 @@ export class LocalBackend implements KuraBackend {
       if (!result || (result.error && !deleted.has(entry.id))) continue;
       dequeue.push(entry.seq);
       // The PC already had this link under another id: drop the phone's placeholder.
-      if (!result.error && result.item_id !== entry.id) replaced.push({ id: entry.id, rev: Number.MAX_SAFE_INTEGER });
+      if (!result.error && result.item_id && result.item_id !== entry.id) {
+        this.aliases.set(entry.id, result.item_id);
+        replaced.push({ id: entry.id, rev: Number.MAX_SAFE_INTEGER });
+      }
     }
-    const change: StoreCommit = { dequeue, remove: replaced.map((t) => t.id) };
-    await this.store.commit(change);
-    return replaced;
+
+    // What the PC refused and no pull would mention is taken back here.
+    const refusedSpaces = new Set(space_creates.filter((r) => !r.ok).map((r) => r.id));
+    for (const result of memberships) {
+      if (result.error === "space_deleted") refusedSpaces.add(result.space_id);
+    }
+    // A link still waiting to be saved keeps its spaces: they go with it.
+    const waiting = new Set(captures.filter((e) => !dequeue.includes(e.seq)).map((e) => e.id));
+    const refusedAdds = memberships.filter((r) => !r.ok && !waiting.has(r.item_id));
+
+    await this.exclusive(async () => {
+      const items = new Map((await this.store.listItems()).map((entry) => [entry.id, entry]));
+      const enqueue: NewQueueEntry[] = [];
+      // The PC applied what was sent to its own item; what was chosen since moves to its id.
+      const sent = new Set(queue.map((entry) => entry.seq));
+      const gone = new Set(replaced.map((t) => t.id));
+      for (const entry of await this.store.listQueue()) {
+        if (entry.kind !== "membership" || sent.has(entry.seq) || !gone.has(entry.item_id)) continue;
+        dequeue.push(entry.seq);
+        enqueue.push(membership(this.aliases.get(entry.item_id)!, entry.space_id, entry.op));
+      }
+      for (const id of gone) items.delete(id);
+      const changed = new Map(without([...items.values()], refusedSpaces).map((entry) => [entry.id, entry]));
+      for (const { item_id, space_id } of refusedAdds) {
+        const current = changed.get(item_id) ?? items.get(item_id);
+        if (current) changed.set(item_id, { ...current, space_ids: current.space_ids.filter((id) => id !== space_id) });
+      }
+      const change: StoreCommit = {
+        dequeue,
+        enqueue,
+        put: [...changed.values()],
+        remove: replaced.map((t) => t.id),
+        removeSpaces: [...refusedSpaces],
+      };
+      await this.store.commit(change);
+    });
+    return { replaced, refused: [...refusedSpaces] };
   }
 
   private async requireSettings(): Promise<PcSettings> {
@@ -506,13 +695,35 @@ export class LocalBackend implements KuraBackend {
   }
 }
 
-function isCapture(entry: QueueEntry): entry is Extract<QueueEntry, { kind: "capture" }> {
+type CaptureEntry = Extract<QueueEntry, { kind: "capture" }>;
+
+function isCapture(entry: QueueEntry): entry is CaptureEntry {
   return entry.kind === "capture";
 }
 
 /** A queued capture as the PC takes it, without the preview. */
-function captureFields({ id, url, captured_from, captured_at }: Extract<QueueEntry, { kind: "capture" }>) {
+function captureFields({ id, url, captured_from, captured_at }: CaptureEntry) {
   return { id, url, captured_from, captured_at };
+}
+
+/** The spaces chosen for a link not saved on the PC yet. */
+function spaceFields(item: Item | undefined): { space_ids?: string[] } {
+  return item?.space_ids.length ? { space_ids: item.space_ids } : {};
+}
+
+function optional<K extends string, V>(key: K, list: V[]): Partial<Record<K, V[]>> {
+  return list.length ? ({ [key]: list } as Record<K, V[]>) : {};
+}
+
+function membership(itemId: string, spaceId: string, op: "add" | "remove"): NewQueueEntry {
+  return { kind: "membership", item_id: itemId, space_id: spaceId, op };
+}
+
+/** The items that were in one of `spaces`, taken out of them. */
+function without(items: Item[], spaces: Set<string>): Item[] {
+  return items
+    .filter((item) => item.space_ids.some((id) => spaces.has(id)))
+    .map((item) => ({ ...item, space_ids: item.space_ids.filter((id) => !spaces.has(id)) }));
 }
 
 /** The preview read on the phone; empty fields are left out. */

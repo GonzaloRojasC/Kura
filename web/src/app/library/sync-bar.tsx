@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { describeError, startAutoSync, type LocalBackend } from "@/lib/data";
+import { describeError, startAutoSync, type Item, type LocalBackend } from "@/lib/data";
 import { onAppResume, onNetworkReconnect } from "@/lib/data/native";
 import { listenForShares } from "@/lib/data/share-target";
 
 import { PcSettingsForm } from "./pc-settings-form";
+import { SharePicker } from "./share-picker";
 
 const PENDING_POLL_MS = 2_000;
 
@@ -17,6 +18,9 @@ export function SyncBar({ backend }: { backend: LocalBackend }) {
   const [pending, setPending] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  /** The link just shared, while its picker is open. */
+  const [shared, setShared] = useState<Item | null>(null);
+  const triggerSync = useRef<() => void>(() => {});
 
   const refresh = useCallback(async () => {
     setLastSynced(await backend.lastSyncedAt());
@@ -44,10 +48,14 @@ export function SyncBar({ backend }: { backend: LocalBackend }) {
       onResume: onAppResume,
       onReconnect: onNetworkReconnect,
     });
+    triggerSync.current = auto.trigger;
     const stopShares = listenForShares((url) => {
       backend
         .capture(url)
-        .then(() => auto.trigger())
+        .then(({ item }) => {
+          setShared(item);
+          auto.trigger();
+        })
         .catch((reason: unknown) => setMessage(describeError(reason)));
     });
     const timer = setInterval(() => void refresh(), PENDING_POLL_MS);
@@ -76,6 +84,17 @@ export function SyncBar({ backend }: { backend: LocalBackend }) {
         <p role="alert" className="text-red-400">
           {message}
         </p>
+      )}
+      {shared && (
+        <SharePicker
+          key={shared.id}
+          backend={backend}
+          item={shared}
+          onClose={(filed) => {
+            setShared(null);
+            if (filed) triggerSync.current();
+          }}
+        />
       )}
       {showSettings && <PcSettingsForm backend={backend} onSaved={() => void sync()} />}
     </div>
