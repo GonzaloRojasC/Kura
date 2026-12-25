@@ -414,14 +414,29 @@ export class LocalBackend implements KuraBackend {
    */
   async fileItem(itemId: string, spaceIds: string[], newName = ""): Promise<void> {
     const name = newName.trim() ? spaceName(newName) : null;
+    const id = this.aliases.get(itemId) ?? itemId;
+    // Checked before a new space is made, so pressing Done again never doubles it.
+    if (!this.aliases.has(itemId) && !(await this.store.getItem(id))) throw new KuraError("not_found", "not_found", 404);
     const chosen = name ? [...spaceIds, (await this.createSpace(name)).id] : spaceIds;
     if (chosen.length === 0) return;
-    const id = this.aliases.get(itemId) ?? itemId;
-    const current = await this.store.getItem(id);
-    if (current) await this.setItemSpaces(id, [...current.space_ids, ...chosen]);
-    // The PC's copy of this link has not been pulled yet: queue the additions alone.
-    else if (this.aliases.has(itemId)) await this.store.commit({ enqueue: chosen.map((space) => membership(id, space, "add")) });
-    else throw new KuraError("not_found", "not_found", 404);
+    const next = await this.exclusive(async () => {
+      // Read inside the lock, and only ever add: a pull cannot be undone from here.
+      const current = await this.store.getItem(id);
+      const known = new Set((await this.store.listSpaces()).map((space) => space.id));
+      const added = [...new Set(chosen)].filter((space) => known.has(space) && !current?.space_ids.includes(space));
+      if (added.length === 0) return null;
+      const enqueue = added.map((space) => membership(id, space, "add"));
+      // The PC's copy of this link has not been pulled yet: queue the additions alone.
+      if (!current) {
+        if (!this.aliases.has(itemId)) throw new KuraError("not_found", "not_found", 404);
+        await this.store.commit({ enqueue });
+        return null;
+      }
+      const item: Item = { ...current, space_ids: [...current.space_ids, ...added] };
+      await this.store.commit({ put: [item], enqueue });
+      return item;
+    });
+    if (next) this.announce({ rev: next.rev, items: [next], deleted: [] });
   }
 
   /** One sync at a time: a second call shares the first one's result. */
@@ -650,11 +665,12 @@ export class LocalBackend implements KuraBackend {
     await this.exclusive(async () => {
       const items = new Map((await this.store.listItems()).map((entry) => [entry.id, entry]));
       const enqueue: NewQueueEntry[] = [];
-      // The PC applied what was sent to its own item; what was chosen since moves to its id.
-      const sent = new Set(queue.map((entry) => entry.seq));
+      // What the PC answered it applied to its own item; everything else moves to its id,
+      // including what an older PC left unanswered.
+      const answered = new Set(dequeue);
       const gone = new Set(replaced.map((t) => t.id));
       for (const entry of await this.store.listQueue()) {
-        if (entry.kind !== "membership" || sent.has(entry.seq) || !gone.has(entry.item_id)) continue;
+        if (entry.kind !== "membership" || answered.has(entry.seq) || !gone.has(entry.item_id)) continue;
         dequeue.push(entry.seq);
         enqueue.push(membership(this.aliases.get(entry.item_id)!, entry.space_id, entry.op));
       }

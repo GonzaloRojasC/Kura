@@ -33,6 +33,8 @@ function fakePc() {
     duplicates: {} as Record<string, string>,
     /** What the owner does while the push is on the wire. */
     meanwhile: undefined as undefined | (() => Promise<unknown>),
+    /** A PC that predates spaces answers no space arrays. */
+    noSpaces: false,
     pull: { rev: 1, items: [] as Item[], deleted: [] as { id: string; rev: number }[], spaces: [] as Space[], deleted_spaces: [] as string[] },
     fetch: async (url: string, init?: RequestInit): Promise<Response> => {
       if (init?.method !== "POST") {
@@ -55,7 +57,7 @@ function fakePc() {
                 ? { id, item_id: null, duplicate: false, error: pc.errors[id] }
                 : { id, item_id: pc.duplicates[id] ?? id, duplicate: id in pc.duplicates },
             ),
-            memberships: (body.memberships ?? []).map((m) => ({
+            memberships: (pc.noSpaces ? [] : body.memberships ?? []).map((m) => ({
               item_id: m.item_id,
               space_id: m.space_id,
               ...result(`${m.item_id}/${m.space_id}`),
@@ -307,6 +309,47 @@ describe("filing a shared link", () => {
       ["pc-1", two.id, "add"],
     ]);
     expect(await spaceIds(backend, "pc-1")).toEqual([one.id, two.id]);
+  });
+
+  it("moves spaces an older PC left unanswered onto its own item, never losing them", async () => {
+    const { pc, store, backend } = await setup();
+    await store.commit({ putSpaces: [space("one", "One")] });
+    const { item: saved } = await backend.capture("https://example.com/shared");
+    await backend.fileItem(saved.id, ["one"]);
+    pc.noSpaces = true;
+    pc.duplicates = { [saved.id]: "pc-1" };
+
+    await backend.sync();
+
+    expect((await store.listQueue()).map((e) => e.kind === "membership" && [e.item_id, e.space_id, e.op])).toEqual([
+      ["pc-1", "one", "add"],
+    ]);
+  });
+
+  it("refuses a link that is gone before creating the new space", async () => {
+    const { store, backend } = await setup();
+    await expect(backend.fileItem("missing", [], "New")).rejects.toMatchObject({ code: "not_found" });
+    expect((await backend.listSpaces()).spaces).toEqual([]);
+    expect(await store.listQueue()).toEqual([]);
+  });
+
+  it("never takes a link out of a space the PC added while the picker was open", async () => {
+    const { store, backend } = await setup({ ...a, space_ids: ["one"] });
+    await store.commit({ putSpaces: [space("one", "One"), space("two", "Two")] });
+    const read = store.getItem.bind(store);
+    let stale = true;
+    // The picker read the link before a pull added it to "one".
+    store.getItem = async (id: string) => {
+      const found = await read(id);
+      if (!stale || !found) return found;
+      stale = false;
+      return { ...found, space_ids: [] };
+    };
+
+    await backend.fileItem("a", ["two"]);
+
+    expect(await spaceIds(backend, "a")).toEqual(["one", "two"]);
+    expect((await store.listQueue()).map((e) => e.kind === "membership" && e.op)).toEqual(["add"]);
   });
 
   it("sends a link again without its spaces when the PC cannot read them, never losing it", async () => {
