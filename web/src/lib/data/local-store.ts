@@ -31,6 +31,14 @@ export interface StoreCommit {
   meta?: Record<string, string>;
   /** Full text per item id; null drops it. Removing an item drops it too. */
   content?: Record<string, string | null>;
+  /** Thumbnail copies per item id; null drops one. Removing an item drops it too. */
+  thumbs?: Record<string, StoredThumb | null>;
+}
+
+/** A thumbnail the PC kept, as a data URL, with the version it had there. */
+export interface StoredThumb {
+  version: string;
+  data: string;
 }
 
 export interface LocalStore {
@@ -41,5 +49,6 @@ export interface LocalStore {
   /** Queued changes, oldest first. */
   listQueue(): Promise<QueueEntry[]>;
   getContent(id: string): Promise<string | null>;
+  listThumbs(): Promise<({ id: string } & StoredThumb)[]>;
   commit(change: StoreCommit): Promise<void>;
 }

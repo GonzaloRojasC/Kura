@@ -33,6 +33,8 @@ class ClaimedJob:
     canonical_url: str
     source: str
     attempts: int
+    # The preview image the phone sent; used when the page has none.
+    thumbnail_url: str | None = None
 
 
 class JobQueue:
@@ -76,13 +78,14 @@ class JobQueue:
             )
             self._set_item(conn, job["item_id"], "processing")
             row = conn.execute(
-                "select j.id, i.id as item_id, i.url, i.canonical_url, i.source, j.attempts"
+                "select j.id, i.id as item_id, i.url, i.canonical_url, i.source, j.attempts,"
+                " i.thumbnail_url"
                 " from jobs j join items i on i.id = j.item_id where j.id = ?",
                 (job["id"],),
             ).fetchone()
             return ClaimedJob(
                 row["id"], row["item_id"], row["url"], row["canonical_url"],
-                row["source"], row["attempts"],
+                row["source"], row["attempts"], row["thumbnail_url"],
             )  # fmt: skip
 
     def complete(self, job_id: int, worker_id: str) -> None:

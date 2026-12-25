@@ -2,7 +2,7 @@
 
 import { useRef, type PointerEvent } from "react";
 
-import type { Item, Space } from "@/lib/data";
+import { getBackend, type Item, type Space } from "@/lib/data";
 import { availability } from "@/lib/data/availability";
 import { ES } from "@/lib/i18n/es";
 import { hostOf } from "@/lib/ui/cover";
@@ -26,6 +26,7 @@ interface DetailProps {
 /** Everything about one link: side panel on desktop, bottom sheet on the phone. */
 export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, onRetry, onDelete }: DetailProps) {
   const gone = availability(item);
+  const thumb = getBackend().thumbSrc(item);
   const ref = useRef<HTMLDivElement>(null);
   const { contextSafe } = useGSAP({ scope: ref });
   useGSAP(
@@ -81,10 +82,10 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
           </button>
         </div>
         <div className="k-detail-body">
-          {item.thumbnail_url && (
+          {thumb && (
             <div className="k-media">
               {/* eslint-disable-next-line @next/next/no-img-element -- remote thumbnails in a static export. */}
-              <img src={item.thumbnail_url} alt="" referrerPolicy="no-referrer" />
+              <img src={thumb} alt="" referrerPolicy="no-referrer" />
             </div>
           )}
           <div>

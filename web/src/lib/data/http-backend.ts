@@ -55,6 +55,12 @@ export class HttpBackend implements KuraBackend {
     return body.items;
   }
 
+  thumbSrc(item: Item): string | null {
+    const version = item.metadata?.thumb;
+    if (typeof version !== "string" || !version) return item.thumbnail_url;
+    return `${this.baseUrl}/api/thumbs/${encodeURIComponent(item.id)}?v=${encodeURIComponent(version)}`;
+  }
+
   getItem(id: string): Promise<ItemDetail> {
     return this.request<ItemDetail>("GET", `/api/items/${encodeURIComponent(id)}`);
   }

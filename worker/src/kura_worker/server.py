@@ -28,7 +28,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -44,6 +44,7 @@ from .store import (
     SpaceNotFoundError,
     Store,
 )
+from .thumbs import ThumbnailStore
 from .urls import InvalidUrlError
 
 ALLOWED_ORIGINS = [
@@ -253,6 +254,7 @@ def create_app(
     port: int = DEFAULT_PORT,
     computer_name: str | None = None,
     lan_addresses: Callable[[], list[str]] = find_lan_addresses,
+    thumbs: ThumbnailStore | None = None,
 ) -> Starlette:
     """Builds the API over `store`. Handlers run store calls in the threadpool."""
     name = computer_name or socket.gethostname()
@@ -561,8 +563,23 @@ def create_app(
         )
         return JSONResponse({"rev": store.rev, "results": results})
 
+    async def get_thumb(request: Request) -> Response:
+        """The saved thumbnail; versioned by `metadata.thumb`, so it can be cached."""
+        try:
+            path = thumbs.path(request.path_params["id"]) if thumbs else None
+        except ValueError:
+            path = None
+        if path is None or not path.exists():
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        return FileResponse(
+            path,
+            media_type="image/webp",
+            headers={"Cache-Control": "private, max-age=31536000"},
+        )
+
     routes = [
         Route("/api/health", health),
+        Route("/api/thumbs/{id}", get_thumb, methods=["GET"]),
         Route("/api/pairing/info", loopback_only(pairing_info), methods=["GET"]),
         Route("/api/pairing", loopback_only(create_pairing), methods=["POST"]),
         Route("/api/pair", pair, methods=["POST"]),

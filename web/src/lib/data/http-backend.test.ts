@@ -280,3 +280,20 @@ describe("HttpBackend spaces", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("HttpBackend thumbnails", () => {
+  it("uses the copy kept on the PC, versioned so the browser can cache it", () => {
+    const { backend } = setup(reply(200));
+    const kept = item("a", "2026-12-12T10:00:00Z", { thumbnail_url: "https://cdn.example.com/x.jpg", metadata: { thumb: "abc123" } });
+
+    expect(backend.thumbSrc(kept)).toBe("http://pc:8765/api/thumbs/a?v=abc123");
+  });
+
+  it("uses the link's own thumbnail when the PC kept none", () => {
+    const { backend } = setup(reply(200));
+
+    expect(backend.thumbSrc(item("a", "2026-12-12T10:00:00Z", { thumbnail_url: "https://cdn.example.com/x.jpg" }))).toBe(
+      "https://cdn.example.com/x.jpg",
+    );
+  });
+});

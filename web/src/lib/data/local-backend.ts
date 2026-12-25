@@ -10,7 +10,7 @@
 import { KuraError } from "./errors";
 import { pcRequest, type FetchLike } from "./http-backend";
 import { isPairedPc, isPairingPc } from "./identity";
-import type { LocalStore, NewQueueEntry, QueueEntry, StoreCommit } from "./local-store";
+import type { LocalStore, NewQueueEntry, QueueEntry, StoreCommit, StoredThumb } from "./local-store";
 import { parsePairingQr } from "./pairing";
 import { normalizeAddress, type PcSettings } from "./pc-settings";
 import { PREVIEW_TIMEOUT_MS, type LinkPreview } from "./preview";
@@ -33,6 +33,8 @@ import { ERRORS } from "@/lib/i18n/errors";
 const DEFAULT_LIMIT = 100;
 const CAPTURED_FROM = "android";
 const REQUEST_TIMEOUT_MS = 60_000;
+/** Thumbnails downloaded per sync; the rest come with the next ones. */
+const THUMBS_PER_SYNC = 40;
 const PROBE_TIMEOUT_MS = 3_000;
 const PAIR_TIMEOUT_MS = 5_000;
 const DISCOVER_LIMIT_MS = 6_000;
@@ -123,6 +125,9 @@ export class LocalBackend implements KuraBackend {
   private readonly aliases = new Map<string, string>();
   /** The last read-then-write of the store; the next one waits for it. */
   private writing: Promise<unknown> = Promise.resolve();
+  /** Thumbnail copies in memory, so `thumbSrc` can answer at once. */
+  private thumbs = new Map<string, StoredThumb>();
+  private thumbsLoaded: Promise<void> | null = null;
 
   constructor(options: LocalBackendOptions) {
     this.store = options.store;
@@ -257,7 +262,58 @@ export class LocalBackend implements KuraBackend {
     return this.pc<Health>("GET", "/api/health");
   }
 
+  thumbSrc(item: Item): string | null {
+    const version = item.metadata?.thumb;
+    const kept = this.thumbs.get(item.id);
+    return kept && kept.version === version ? kept.data : item.thumbnail_url;
+  }
+
+  private loadThumbs(): Promise<void> {
+    this.thumbsLoaded ??= this.store
+      .listThumbs()
+      .then((rows) => {
+        this.thumbs = new Map(rows.map(({ id, ...thumb }) => [id, thumb]));
+      })
+      .catch(() => {
+        this.thumbsLoaded = null; // try again next time
+      });
+    return this.thumbsLoaded;
+  }
+
+  /** Downloads the PC's thumbnail copies the phone lacks; a failed one only waits for the next sync. */
+  private async pullThumbs(): Promise<void> {
+    await this.loadThumbs();
+    const missing = (await this.store.listItems()).filter((entry) => {
+      const version = entry.metadata?.thumb;
+      return typeof version === "string" && version && this.thumbs.get(entry.id)?.version !== version;
+    });
+    const settings = await this.requireSettings();
+    const fetchImpl = this.limited(REQUEST_TIMEOUT_MS);
+    const fetched: Record<string, StoredThumb> = {};
+    for (const entry of missing.slice(0, THUMBS_PER_SYNC)) {
+      try {
+        const response = await fetchImpl(`${settings.address}/api/thumbs/${encodeURIComponent(entry.id)}`, {
+          headers: { authorization: `Bearer ${settings.token}` },
+        });
+        const type = response.headers.get("content-type") ?? "";
+        if (!response.ok || !type.startsWith("image/")) continue;
+        const data = `data:${type.split(";")[0]};base64,${toBase64(new Uint8Array(await response.arrayBuffer()))}`;
+        fetched[entry.id] = { version: entry.metadata.thumb as string, data };
+      } catch {
+        // No network or a slow PC: the link's own thumbnail shows until next time.
+      }
+    }
+    if (Object.keys(fetched).length === 0) return;
+    await this.exclusive(async () => {
+      const present = new Set((await this.store.listItems()).map((entry) => entry.id));
+      const kept = Object.fromEntries(Object.entries(fetched).filter(([id]) => present.has(id)));
+      await this.store.commit({ thumbs: kept });
+      for (const [id, thumb] of Object.entries(kept)) this.thumbs.set(id, thumb);
+    });
+  }
+
   async listItems(options: ListOptions = {}): Promise<Item[]> {
+    await this.loadThumbs();
     const terms = fold(options.q ?? "")
       .split(/\s+/)
       .filter(Boolean);
@@ -280,6 +336,7 @@ export class LocalBackend implements KuraBackend {
   }
 
   async getItem(id: string): Promise<ItemDetail> {
+    await this.loadThumbs();
     const local = await this.store.getItem(id);
     if (!local) throw new KuraError("not_found", "not_found", 404);
     const stored = await this.store.getContent(id);
@@ -576,6 +633,8 @@ export class LocalBackend implements KuraBackend {
       });
       return [...fresh.values()];
     });
+    for (const tombstone of pulled.deleted) this.thumbs.delete(tombstone.id);
+    await this.pullThumbs();
     return {
       rev: pulled.rev,
       items,
@@ -747,6 +806,12 @@ function without(items: Item[], spaces: Set<string>): Item[] {
 function previewFields(item: Item | undefined): Partial<LinkPreview> {
   const fields = { title: item?.title, thumbnail_url: item?.thumbnail_url, author: item?.author };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value));
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
 }
 
 function isWebUrl(text: string): boolean {

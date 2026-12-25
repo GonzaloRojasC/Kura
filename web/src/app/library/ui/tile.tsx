@@ -2,7 +2,7 @@
 
 import { useRef, type CSSProperties } from "react";
 
-import type { Item } from "@/lib/data";
+import { getBackend, type Item } from "@/lib/data";
 import { availability } from "@/lib/data/availability";
 import { ES } from "@/lib/i18n/es";
 import { coverTone, hostOf, siteInitial } from "@/lib/ui/cover";
@@ -75,7 +75,8 @@ export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
     </>
   );
 
-  if (!item.thumbnail_url || shape === "article") {
+  const thumb = getBackend().thumbSrc(item);
+  if (!thumb || shape === "article") {
     const tone = coverTone(hostOf(item.url));
     const style = { "--c1": tone.base, "--c2": tone.accent } as CSSProperties;
     return (
@@ -104,7 +105,7 @@ export function Tile({ item, now, waiting, onOpen, onMenu }: TileProps) {
   return (
     <button type="button" className={`k-tile ${shape}`} data-flip-id={item.id} {...press} aria-label={title}>
       {/* eslint-disable-next-line @next/next/no-img-element -- remote thumbnails in a static export. */}
-      <img className="k-thumb" src={item.thumbnail_url} alt="" loading="lazy" referrerPolicy="no-referrer" />
+      <img className="k-thumb" src={thumb} alt="" loading="lazy" referrerPolicy="no-referrer" />
       <span className="k-src">
         <SourceIcon source={item.source} />
       </span>

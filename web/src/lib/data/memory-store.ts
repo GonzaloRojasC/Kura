@@ -1,4 +1,4 @@
-import type { LocalStore, QueueEntry, StoreCommit } from "./local-store";
+import type { LocalStore, QueueEntry, StoreCommit, StoredThumb } from "./local-store";
 import type { Item, Space } from "./types";
 
 /** A `LocalStore` held in memory: the fake used by tests. */
@@ -7,6 +7,7 @@ export class MemoryStore implements LocalStore {
   private readonly items = new Map<string, Item>();
   private readonly content = new Map<string, string>();
   private readonly spaces = new Map<string, Space>();
+  private readonly thumbs = new Map<string, StoredThumb>();
   private queue: QueueEntry[] = [];
   private nextSeq = 1;
 
@@ -34,11 +35,20 @@ export class MemoryStore implements LocalStore {
     return this.content.get(id) ?? null;
   }
 
+  async listThumbs(): Promise<({ id: string } & StoredThumb)[]> {
+    return [...this.thumbs].map(([id, thumb]) => ({ id, ...thumb }));
+  }
+
   async commit(change: StoreCommit): Promise<void> {
     for (const item of change.put ?? []) this.items.set(item.id, item);
     for (const id of change.remove ?? []) {
       this.items.delete(id);
       this.content.delete(id);
+      this.thumbs.delete(id);
+    }
+    for (const [id, thumb] of Object.entries(change.thumbs ?? {})) {
+      if (thumb === null) this.thumbs.delete(id);
+      else this.thumbs.set(id, thumb);
     }
     for (const space of change.putSpaces ?? []) this.spaces.set(space.id, space);
     for (const id of change.removeSpaces ?? []) this.spaces.delete(id);

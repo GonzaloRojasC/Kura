@@ -15,7 +15,7 @@
 
 import type { SQLiteDBConnection } from "@capacitor-community/sqlite";
 
-import type { LocalStore, NewQueueEntry, QueueEntry, StoreCommit } from "./local-store";
+import type { LocalStore, NewQueueEntry, QueueEntry, StoreCommit, StoredThumb } from "./local-store";
 import type { Item, Space } from "./types";
 
 const DB_NAME = "kura";
@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS queue (
 CREATE TABLE IF NOT EXISTS content (
   id TEXT PRIMARY KEY NOT NULL,
   md TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS thumbs (
+  id TEXT PRIMARY KEY NOT NULL,
+  version TEXT NOT NULL,
+  data TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS spaces (
   id TEXT PRIMARY KEY NOT NULL,
@@ -92,6 +97,12 @@ export class SqliteStore implements LocalStore {
     return values?.[0]?.md ?? null;
   }
 
+  async listThumbs(): Promise<({ id: string } & StoredThumb)[]> {
+    const db = await this.db();
+    const { values } = await db.query("SELECT id, version, data FROM thumbs");
+    return (values ?? []).map((row) => ({ id: row.id, version: row.version, data: row.data }));
+  }
+
   async commit(change: StoreCommit): Promise<void> {
     const set: { statement: string; values: unknown[] }[] = [];
     for (const item of change.put ?? []) {
@@ -103,6 +114,14 @@ export class SqliteStore implements LocalStore {
     for (const id of change.remove ?? []) {
       set.push({ statement: "DELETE FROM items WHERE id = ?", values: [id] });
       set.push({ statement: "DELETE FROM content WHERE id = ?", values: [id] });
+      set.push({ statement: "DELETE FROM thumbs WHERE id = ?", values: [id] });
+    }
+    for (const [id, thumb] of Object.entries(change.thumbs ?? {})) {
+      set.push(
+        thumb === null
+          ? { statement: "DELETE FROM thumbs WHERE id = ?", values: [id] }
+          : { statement: "INSERT OR REPLACE INTO thumbs (id, version, data) VALUES (?, ?, ?)", values: [id, thumb.version, thumb.data] },
+      );
     }
     for (const space of change.putSpaces ?? []) {
       set.push({ statement: "INSERT OR REPLACE INTO spaces (id, json) VALUES (?, ?)", values: [space.id, JSON.stringify(space)] });

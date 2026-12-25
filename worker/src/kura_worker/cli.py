@@ -21,6 +21,7 @@ from .server import (
     pairing_payload,
 )
 from .store import Store
+from .thumbs import ThumbnailStore
 
 log = logging.getLogger(__name__)
 
@@ -168,8 +169,13 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
     import_legacy_token(store, settings.data_dir)
     name = socket.gethostname()
     addresses = lan_addresses if settings.lan else list
+    thumbs = ThumbnailStore(settings.data_dir / "thumbs")
     app = create_app(
-        store, port=settings.port, computer_name=name, lan_addresses=addresses
+        store,
+        port=settings.port,
+        computer_name=name,
+        lan_addresses=addresses,
+        thumbs=thumbs,
     )
     sockets = open_sockets(settings.port, settings.lan)
     # No proxy in front: never let a header change who the client appears to be.
@@ -179,7 +185,7 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
     worker_thread = None
     cleanup = []
     if with_worker:
-        worker, cleanup = _build_worker(settings, store)
+        worker, cleanup = _build_worker(settings, store, thumbs)
         worker_thread = threading.Thread(target=worker.run, name="kura-worker")
         worker_thread.start()
     log.info(
@@ -205,7 +211,7 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
         store.close()
 
 
-def _build_worker(settings: Settings, store: Store):
+def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore):
     from .extract.fetch import SafeFetcher
     from .extract.router import ContentExtractor
     from .extract.youtube import youtube_transcripts
@@ -233,8 +239,16 @@ def _build_worker(settings: Settings, store: Store):
         log.info("Summaries try %s first, then Claude", settings.llm_model)
     writers.append(AgentSdkSynthesizer())
     handler = Pipeline(
-        ContentExtractor(fetcher, youtube_transcripts()), FallbackSynthesizer(writers)
+        ContentExtractor(fetcher, youtube_transcripts()),
+        FallbackSynthesizer(writers),
+        thumbs=thumbs,
+        fetcher=fetcher,
     )
     checker = SourceChecker(store, fetcher)
-    worker = Worker(settings, JobQueue(store), handler, idle_task=checker.run_once)
+
+    def chores() -> None:
+        checker.run_once()
+        thumbs.prune(store)
+
+    worker = Worker(settings, JobQueue(store), handler, idle_task=chores)
     return worker, [fetcher.close]

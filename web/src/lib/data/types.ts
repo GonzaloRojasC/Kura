@@ -126,4 +126,6 @@ export interface KuraBackend {
   sync(): Promise<SyncResult>;
   /** Calls `onChange` with every change set (and `onError` on a failed attempt). Returns an unsubscribe. */
   subscribe(onChange: (changes: SyncResult) => void, onError?: (error: unknown) => void): () => void;
+  /** The image to show for an item: the copy the PC kept when there is one, else the link's own. */
+  thumbSrc(item: Item): string | null;
 }

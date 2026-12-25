@@ -950,3 +950,78 @@ describe("full text on the phone", () => {
     expect(pc.calls.at(-1)?.path).toBe("/api/sync?since=5&content=1");
   });
 });
+
+describe("thumbnails kept on the PC", () => {
+  const webp = new Uint8Array([82, 73, 70, 70, 1, 2, 3, 4]);
+
+  /** FakePc plus `/api/thumbs/{id}`; `failThumbs` makes the image download fail. */
+  function withThumbs(options: { failThumbs?: boolean } = {}) {
+    const thumbCalls: { path: string; auth: string | null }[] = [];
+    const target: { pc?: FakePc } = {};
+    const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
+      const parsed = new URL(url);
+      if (parsed.pathname.startsWith("/api/thumbs/")) {
+        thumbCalls.push({ path: parsed.pathname, auth: new Headers(init?.headers).get("authorization") });
+        if (options.failThumbs) return new Response(null, { status: 404 });
+        return new Response(webp, { status: 200, headers: { "content-type": "image/webp" } });
+      }
+      return target.pc!.fetch(url, init);
+    };
+    const parts = setup(true, { fetch: fetchImpl });
+    target.pc = parts.pc;
+    return { ...parts, thumbCalls };
+  }
+
+  const withThumb = (id: string, version: string) =>
+    item(id, "2026-12-11T10:00:00Z", { thumbnail_url: "https://cdn.example.com/expiring.jpg", metadata: { thumb: version } });
+
+  it("downloads the PC's copy during sync and shows it from the phone", async () => {
+    const { pc, backend, ready, thumbCalls } = withThumbs();
+    await ready;
+    pc.seed(withThumb("pc-1", "v1"));
+
+    await backend.sync();
+
+    expect(thumbCalls).toEqual([{ path: "/api/thumbs/pc-1", auth: "Bearer secret" }]);
+    const [saved] = await backend.listItems();
+    expect(backend.thumbSrc(saved)).toBe(`data:image/webp;base64,${Buffer.from(webp).toString("base64")}`);
+  });
+
+  it("downloads each version once and keeps it after a restart", async () => {
+    const { pc, store, backend, ready, thumbCalls } = withThumbs();
+    await ready;
+    pc.seed(withThumb("pc-1", "v1"));
+    await backend.sync();
+    await backend.sync();
+    expect(thumbCalls).toHaveLength(1);
+
+    const restarted = new LocalBackend({ store, fetch: pc.fetch });
+    const [saved] = await restarted.listItems();
+    expect(restarted.thumbSrc(saved)).toMatch(/^data:image\/webp;base64,/);
+  });
+
+  it("falls back to the link's own thumbnail when the copy cannot be downloaded", async () => {
+    const { pc, backend, ready } = withThumbs({ failThumbs: true });
+    await ready;
+    pc.seed(withThumb("pc-1", "v1"));
+
+    await backend.sync();
+
+    const [saved] = await backend.listItems();
+    expect(backend.thumbSrc(saved)).toBe("https://cdn.example.com/expiring.jpg");
+  });
+
+  it("drops the copy when the link is deleted on the PC", async () => {
+    const { pc, store, backend, ready } = withThumbs();
+    await ready;
+    pc.seed(withThumb("pc-1", "v1"));
+    await backend.sync();
+    pc.items.delete("pc-1");
+    pc.rev += 1;
+    pc.tombstones.push({ id: "pc-1", rev: pc.rev });
+
+    await backend.sync();
+
+    expect(await store.listThumbs()).toEqual([]);
+  });
+});
