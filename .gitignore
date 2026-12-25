@@ -35,3 +35,6 @@ supabase/
 design/references/**
 !design/references/**/
 !design/references/**/.gitkeep
+
+# Local-only agent skills (the user keeps the brand skill private)
+.claude/skills/
