@@ -138,7 +138,7 @@ cd ..\desktop\src-tauri; cargo test
 - Phase 2 (done): optional free models before Claude.
 - Phase 3 (done): local-first, no cloud; desktop and Android apps, Anki-like
   sync. [`odd/tasks/phase-3-local-first.md`](odd/tasks/phase-3-local-first.md)
-- Phase 4 (this): QR pairing, several devices, sync on the same Wi-Fi, link
+- Phase 4 (done): QR pairing, several devices, sync on the same Wi-Fi, link
   previews and full text on the phone.
   [`odd/tasks/phase-4-connection.md`](odd/tasks/phase-4-connection.md)
 - Next: [`odd/tasks/roadmap-phases-4-9.md`](odd/tasks/roadmap-phases-4-9.md)
