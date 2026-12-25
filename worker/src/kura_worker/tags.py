@@ -9,6 +9,7 @@ offered to the user as a merge suggestion.
 from __future__ import annotations
 
 import logging
+import re
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -30,6 +31,9 @@ SUGGEST = 0.80
 SUGGEST_ONE_WORD = 0.90
 VOCABULARY_SIZE = 150
 UNIFIED_KEY = "tags_unified"
+# Tags come from model answers about untrusted pages; only plain slugs are
+# shown to the model again, so a tag can never carry an instruction.
+SLUG = re.compile(r"^[^\W_]+(?:-[^\W_]+)*$")
 
 
 class TagNormalizer:
@@ -40,7 +44,8 @@ class TagNormalizer:
 
     def vocabulary(self) -> list[str]:
         """The most used tags, to show the model."""
-        return [tag for tag, _ in self._store.tag_counts()[:VOCABULARY_SIZE]]
+        tags = [tag for tag, _ in self._store.tag_counts() if _is_slug(tag)]
+        return tags[:VOCABULARY_SIZE]
 
     def normalize(self, tags: list[str]) -> list[str]:
         aliases = self._store.tag_aliases()
@@ -81,6 +86,9 @@ class TagNormalizer:
         return True
 
     def _place(self, tag: str, known: list[str]) -> str:
+        if not self._embedder.loaded:
+            # A job never waits for the model download; the tag stays as it is.
+            return tag
         try:
             vectors = self._embed([tag, *known])
         except Exception as error:  # noqa: BLE001 - the tag is kept as it is
@@ -106,6 +114,11 @@ class TagNormalizer:
             rows = rows / np.where(norms == 0, 1, norms)
             self._vectors.update(zip(missing, rows))
         return {tag: self._vectors[tag] for tag in tags}
+
+
+def _is_slug(tag: str) -> bool:
+    # Real topic tags are one to four words; a sentence is not a tag.
+    return len(tag) <= 40 and tag.count("-") <= 3 and SLUG.match(tag) is not None
 
 
 def _suggest_bar(a: str, b: str) -> float:

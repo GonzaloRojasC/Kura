@@ -249,3 +249,27 @@ def test_warming_loads_the_model_and_survives_a_failure(store, caplog):
 
     VectorIndex(store, FakeEmbedder(loaded=False, fail=True)).warm()
     assert "could not load" in caplog.text
+
+
+from kura_worker import embeddings as _embeddings_module
+
+REAL_REFRESHER = _embeddings_module.VectorRefresher
+
+
+def test_one_refresher_round_warms_the_model_then_runs_the_chores(store, library):
+    embedder = FakeEmbedder(loaded=False)
+    index = VectorIndex(store, embedder)
+    ran = []
+    refresher = REAL_REFRESHER(
+        index, every=60, after=[lambda: ran.append(index.count())]
+    )
+
+    refresher.start()
+    for _ in range(200):
+        if ran:
+            break
+        __import__("time").sleep(0.01)
+    refresher.close()
+
+    assert embedder.loaded
+    assert ran and ran[0] == 3  # the chores see every link embedded
