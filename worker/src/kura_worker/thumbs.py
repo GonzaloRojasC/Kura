@@ -137,14 +137,21 @@ def _without_bars(image: Image.Image) -> Image.Image:
     right = width
     while width - right < width * MAX_BAR and is_bar(col(right - 1)):
         right -= 1
-    # A whole dark image hits the limit on both sides: keep it as it is.
-    if top >= height * MAX_BAR and height - bottom >= height * MAX_BAR:
+    # Letterbox and pillarbox bars come in even pairs; a dark area on one side,
+    # or a whole dark image, is part of the picture.
+    if not _even_pair(top, height - bottom, height):
         top, bottom = 0, height
-    if left >= width * MAX_BAR and width - right >= width * MAX_BAR:
+    if not _even_pair(left, width - right, width):
         left, right = 0, width
     if (left, top, right, bottom) == (0, 0, width, height):
         return image
     return image.crop((left, top, right, bottom))
+
+
+def _even_pair(a: int, b: int, size: int) -> bool:
+    if a == 0 or b == 0 or max(a, b) >= size * MAX_BAR:
+        return False
+    return abs(a - b) <= max(2, 0.1 * max(a, b))
 
 
 def _available(formats: tuple[str, ...]) -> tuple[str, ...]:

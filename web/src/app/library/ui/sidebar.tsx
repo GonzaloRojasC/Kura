@@ -72,8 +72,9 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices, onAsk = 
   useEffect(() => {
     pinnedRef.current = pinned;
     const side = ref.current;
-    if (side) toggle(side, pinned || side.matches(":hover"));
-  });
+    // Unpinning leaves it open while the pointer or the keyboard focus is inside.
+    if (side) toggle(side, pinned || side.matches(":hover") || side.contains(document.activeElement));
+  }, [pinned]);
 
   const nav = (id: string, label: string, icon: ReactNode, count: number | undefined, strong = false) => (
     <button

@@ -338,3 +338,17 @@ def test_a_failed_screenshot_only_means_no_image(tmp_path):
     )
 
     assert "thumb" not in pipeline(claimed()).metadata
+
+
+def test_a_dark_area_on_one_side_only_is_kept(tmp_path):
+    thumbs = ThumbnailStore(tmp_path / "thumbs")
+    canvas = Image.new("RGB", (400, 400), (0, 0, 0))
+    canvas.paste(
+        Image.new("RGB", (400, 200), (200, 60, 30)), (0, 200)
+    )  # black upper half
+    buffer = io.BytesIO()
+    canvas.save(buffer, "PNG")
+
+    thumbs.save("item-1", buffer.getvalue())
+
+    assert Image.open(thumbs.path("item-1")).size == (400, 400)
