@@ -1050,3 +1050,68 @@ describe("thumbnails kept on the PC", () => {
     expect(thumbCalls.map((call) => call.path)).toEqual(["/api/thumbs/pc-1", "/api/thumbs/pc-2"]);
   });
 });
+
+describe("offline links", () => {
+  const preview = { title: "A title", thumbnail_url: "https://example.com/t.jpg", author: "Ana" };
+
+  it("fetches a missing preview again on the next sync, even with the PC away", async () => {
+    let online = false;
+    const { pc, store, backend, ready } = setup(true, {
+      preview: async () => {
+        if (!online) throw new Error("no internet");
+        return preview;
+      },
+    });
+    await ready;
+    pc.down = true;
+    const saved = await backend.capture("https://example.com/a");
+    await new Promise((done) => setTimeout(done, 0));
+    expect((await store.getItem(saved.item.id))?.title).toBeNull();
+
+    online = true;
+    await expect(backend.sync()).rejects.toBeTruthy();
+    expect(await store.getItem(saved.item.id)).toMatchObject(preview);
+
+    pc.down = false;
+    await backend.sync();
+    const push = pc.calls.find((call) => call.path === "/api/sync" && call.method === "POST");
+    expect((push?.body as PushBody).captures[0]).toMatchObject(preview);
+  });
+
+  it("sends a long queue in batches within one sync", async () => {
+    const { pc, store, backend, ready } = setup();
+    await ready;
+    pc.down = true;
+    for (let n = 0; n < 60; n += 1) await backend.capture(`https://example.com/${n}`);
+    pc.down = false;
+
+    await backend.sync();
+
+    const pushes = pc.calls.filter((call) => call.path === "/api/sync" && call.method === "POST");
+    expect(pushes.map((call) => (call.body as PushBody).captures.length)).toEqual([25, 25, 10]);
+    expect(await store.listQueue()).toHaveLength(0);
+    expect(pc.items.size).toBe(60);
+  });
+
+  it("does not let refused links block the rest of the queue", async () => {
+    const pc = new FakePc();
+    // The PC refuses the first 25 links (say, a bad address); it takes the rest.
+    const refusing: typeof fetch = async (url, init) => {
+      const body = init?.body ? (JSON.parse(String(init.body)) as PushBody) : null;
+      const sync = new URL(String(url)).pathname === "/api/sync" && init?.method === "POST";
+      if (sync && body?.captures.every((c) => Number(c.url.split("/").pop()) < 25)) {
+        const results = { captures: body.captures.map((c) => ({ id: c.id, error: "invalid_url" })), retries: [], deletes: [] };
+        return new Response(JSON.stringify({ results }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return pc.fetch(String(url), init);
+    };
+    const { store, backend, ready } = setup(true, { fetch: refusing });
+    await ready;
+    for (let n = 0; n < 30; n += 1) await backend.capture(`https://example.com/${n}`);
+
+    await backend.sync();
+
+    expect(pc.items.size).toBe(5);
+    expect(await store.listQueue()).toHaveLength(25);
+  });
+});

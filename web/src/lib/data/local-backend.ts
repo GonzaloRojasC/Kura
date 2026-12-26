@@ -35,6 +35,11 @@ const CAPTURED_FROM = "android";
 const REQUEST_TIMEOUT_MS = 60_000;
 /** Thumbnails downloaded per sync; the rest come with the next ones. */
 const THUMBS_PER_SYNC = 40;
+/** Links sent to the PC per request; a long queue goes in several within one sync. */
+const CAPTURES_PER_PUSH = 25;
+const MAX_PUSH_ROUNDS = 40;
+/** Previews fetched again per sync for links saved without internet. */
+const PREVIEWS_PER_SYNC = 10;
 /** A thumbnail is small: a PC that takes longer is not answering. */
 const THUMB_TIMEOUT_MS = 15_000;
 const PROBE_TIMEOUT_MS = 3_000;
@@ -124,6 +129,7 @@ export class LocalBackend implements KuraBackend {
   private readonly preview?: LocalBackendOptions["preview"];
   /** Previews still being read; a push waits for them (they time out). */
   private readonly enriching = new Set<Promise<void>>();
+  private readonly previewing = new Set<string>();
   /** Phone ids the PC replaced with its own item, for a choice made after that. */
   private readonly aliases = new Map<string, string>();
   /** The last read-then-write of the store; the next one waits for it. */
@@ -572,7 +578,8 @@ export class LocalBackend implements KuraBackend {
 
   /** Reads the link's preview after it is saved; a failure just leaves it empty. */
   private enrich(id: string, url: string): void {
-    if (!this.preview) return;
+    if (!this.preview || this.previewing.has(id)) return;
+    this.previewing.add(id);
     const job: Promise<void> = withTimeout(this.preview(url), PREVIEW_TIMEOUT_MS)
       .then((preview) =>
         this.exclusive(async () => {
@@ -585,7 +592,10 @@ export class LocalBackend implements KuraBackend {
         }),
       )
       .catch(() => undefined)
-      .finally(() => this.enriching.delete(job));
+      .finally(() => {
+        this.enriching.delete(job);
+        this.previewing.delete(id);
+      });
     this.enriching.add(job);
   }
 
@@ -624,9 +634,29 @@ export class LocalBackend implements KuraBackend {
     if (!paired) throw new KuraError("unverified_pc", UNVERIFIED_PC);
   }
 
+  /** Links saved without internet get their preview once it is back, PC or not. */
+  private async retryPreviews(): Promise<void> {
+    const waiting = new Set((await this.store.listQueue()).filter(isCapture).map((entry) => entry.id));
+    const bare = (await this.store.listItems()).filter(
+      (entry) => waiting.has(entry.id) && entry.rev === 0 && !entry.title && !entry.thumbnail_url,
+    );
+    for (const entry of bare.slice(0, PREVIEWS_PER_SYNC)) this.enrich(entry.id, entry.url);
+    await Promise.all(this.enriching);
+  }
+
   private async runSync(): Promise<SyncResult> {
+    await this.retryPreviews();
     await this.followPc();
-    const { replaced, refused } = await this.push();
+    const replaced: Tombstone[] = [];
+    const refused: string[] = [];
+    let after = Number.NEGATIVE_INFINITY;
+    for (let round = 0; round < MAX_PUSH_ROUNDS; round += 1) {
+      const sent = await this.push(after);
+      replaced.push(...sent.replaced);
+      refused.push(...sent.refused);
+      if (sent.next === null) break;
+      after = sent.next;
+    }
     // A phone that synced before it kept full text or spaces pulls everything once.
     const [hasText, hasSpaces] = await Promise.all([this.store.getMeta(META.content), this.store.getMeta(META.spaces)]);
     const since = hasText && hasSpaces ? Number((await this.store.getMeta(META.rev)) ?? 0) : 0;
@@ -675,11 +705,16 @@ export class LocalBackend implements KuraBackend {
     };
   }
 
-  /** Sends the queue; returns local placeholders the PC's own copy replaces, and the spaces it refused. */
-  private async push(): Promise<{ replaced: Tombstone[]; refused: string[] }> {
+  /**
+   * Sends the part of the queue after `after`, up to CAPTURES_PER_PUSH links; returns local
+   * placeholders the PC's own copy replaces, the spaces it refused, and where the next part starts.
+   */
+  private async push(after: number): Promise<{ replaced: Tombstone[]; refused: string[]; next: number | null }> {
     await Promise.all(this.enriching);
-    const queue = await this.store.listQueue();
-    if (queue.length === 0) return { replaced: [], refused: [] };
+    const pending = (await this.store.listQueue()).filter((entry) => entry.seq > after);
+    const queue = batchOf(pending, CAPTURES_PER_PUSH);
+    const next = queue.length < pending.length ? queue[queue.length - 1].seq : null;
+    if (queue.length === 0) return { replaced: [], refused: [], next: null };
     const saved = new Map((await this.store.listItems()).map((entry) => [entry.id, entry]));
     const captures = queue.filter(isCapture);
     const carried = (entry: CaptureEntry) => ({ ...captureFields(entry), ...spaceFields(saved.get(entry.id)) });
@@ -786,7 +821,7 @@ export class LocalBackend implements KuraBackend {
     });
     const refusedMoves = new Set(space_moves.filter((r) => !r.ok).map((r) => r.id));
     if (refusedMoves.size > 0) await this.restoreParents(refusedMoves);
-    return { replaced, refused: [...refusedSpaces] };
+    return { replaced, refused: [...refusedSpaces], next };
   }
 
   /** A move the PC refused: take the PC's parent back, since no pull brings an unchanged space. */
@@ -875,4 +910,18 @@ function isWebUrl(text: string): boolean {
 
 function newestFirst(a: Item, b: Item): number {
   return Date.parse(b.created_at) - Date.parse(a.created_at);
+}
+
+/** Queue entries in order, stopping before the link that would pass `limit` links. */
+function batchOf(queue: QueueEntry[], limit: number): QueueEntry[] {
+  let links = 0;
+  const batch: QueueEntry[] = [];
+  for (const entry of queue) {
+    if (entry.kind === "capture") {
+      if (links === limit) break;
+      links += 1;
+    }
+    batch.push(entry);
+  }
+  return batch;
 }
