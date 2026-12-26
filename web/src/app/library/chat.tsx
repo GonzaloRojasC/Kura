@@ -33,7 +33,8 @@ export function ChatPanel({ backend, onChanged }: { backend: HttpBackend; onChan
       const history = historyForRequest(next.map(({ role, content }) => ({ role, content })));
       const reply = await backend.chat(history);
       const tokens = (reply.tokens.input ?? 0) + (reply.tokens.output ?? 0);
-      setTurns([...next, { role: "assistant", content: reply.reply, actions: reply.actions, tokens }]);
+      const content = reply.incomplete ? ES.ask.incomplete : reply.reply;
+      setTurns([...next, { role: "assistant", content, actions: reply.actions, tokens }]);
       if (reply.actions.length > 0) onChanged();
     } catch (reason) {
       setError(describeError(reason));

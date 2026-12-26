@@ -57,6 +57,8 @@ class ChatReply:
     provider: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # The run failed after some tools had already changed the library.
+    incomplete: bool = False
 
 
 def _result(value: Any) -> dict[str, Any]:
@@ -153,7 +155,7 @@ class ChatAgent:
         self._query = query
 
     def reply(self, messages: Sequence[dict[str, str]]) -> ChatReply:
-        lib = LibraryTools(self._store, self._vectors)
+        lib = self._library()
         tools = build_tools(lib)
         server = create_sdk_mcp_server(SERVER, tools=tools)
         with tempfile.TemporaryDirectory(prefix="kura-chat-") as cwd:
@@ -170,9 +172,11 @@ class ChatAgent:
                 cwd=cwd,
             )
             result = asyncio.run(self._run(conversation_prompt(messages), options))
-        if result is None or result.is_error:
+        failed = result is None or result.is_error
+        if failed and not lib.actions:
             raise ProviderFailedError("Claude could not answer.")
-        usage = result.usage or {}
+        # A failure after tools changed the library still reports the changes.
+        usage = (result.usage if result is not None else None) or {}
         sent = [
             _count(usage.get(k))
             for k in (
@@ -182,13 +186,14 @@ class ChatAgent:
             )
         ]
         reply = ChatReply(
-            text=(result.result or "").strip(),
+            text="" if failed else (result.result or "").strip(),
             actions=lib.actions,
             provider=f"claude:{self._model}",
             input_tokens=sum(n or 0 for n in sent)
             if any(n is not None for n in sent)
             else None,
             output_tokens=_count(usage.get("output_tokens")),
+            incomplete=failed,
         )
         with self._store.write() as conn:
             self._store.log_tokens(
@@ -199,6 +204,9 @@ class ChatAgent:
                 output_tokens=reply.output_tokens,
             )
         return reply
+
+    def _library(self) -> LibraryTools:
+        return LibraryTools(self._store, self._vectors)
 
     async def _run(
         self, prompt: str, options: ClaudeAgentOptions

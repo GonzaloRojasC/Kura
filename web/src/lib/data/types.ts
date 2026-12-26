@@ -91,6 +91,8 @@ export interface ChatReply {
   actions: ChatAction[];
   provider: string | null;
   tokens: { input: number | null; output: number | null };
+  /** The run failed after some tools had already changed the library. */
+  incomplete: boolean;
 }
 
 /** A possible duplicate tag the PC found; the owner decides. */

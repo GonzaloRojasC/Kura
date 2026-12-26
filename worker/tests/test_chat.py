@@ -133,6 +133,7 @@ def test_the_chat_endpoint_replies_with_the_actions(store):
         "actions": [{"type": "space_created", "space": "Datos"}],
         "provider": "claude:haiku",
         "tokens": {"input": 10, "output": 2},
+        "incomplete": False,
     }
     assert chat.messages == messages
 
@@ -146,6 +147,7 @@ def test_the_chat_endpoint_replies_with_the_actions(store):
         {"messages": [{"role": "user", "content": "  "}]},
         {"messages": [{"role": "user", "content": "x" * 2001}]},
         {"messages": [{"role": "system", "content": "hola"}]},
+        {"messages": [{"role": "assistant", "content": ""}]},
         {"messages": [{"role": "user", "content": "hola"}] * 41},
     ],
 )
@@ -171,3 +173,41 @@ def test_other_devices_cannot_chat(store):
     assert chat_client(store, FakeChat(), "192.168.1.35").post(
         "/api/chat", json=ok
     ).status_code in (401, 403)
+
+
+def test_long_or_empty_assistant_turns_do_not_break_the_conversation(store):
+    chat = FakeChat()
+    messages = [
+        {"role": "user", "content": "listá todo"},
+        {"role": "assistant", "content": "x" * 9000},
+        {"role": "assistant", "content": ""},
+        {"role": "user", "content": "gracias"},
+    ]
+
+    response = chat_client(store, chat).post("/api/chat", json={"messages": messages})
+
+    assert response.status_code == 200
+    assert [m["role"] for m in chat.messages] == ["user", "assistant", "user"]
+    assert len(chat.messages[1]["content"]) <= 4000
+
+
+def test_a_failed_run_after_changes_still_reports_them(store):
+    from kura_worker.library_tools import LibraryTools
+
+    class Changed(ChatAgent):
+        def _library(self):
+            lib = LibraryTools(store, None)
+            lib.create_space("Datos")  # a tool call that ran before the failure
+            return lib
+
+    query = FakeQuery(
+        result(is_error=True, usage={"input_tokens": 50, "output_tokens": 5})
+    )
+
+    reply = Changed(store, None, query=query).reply(
+        [{"role": "user", "content": "creá Datos"}]
+    )
+
+    assert reply.incomplete is True
+    assert reply.actions == [{"type": "space_created", "space": "Datos"}]
+    assert store.token_log(1)[0]["kind"] == "chat"

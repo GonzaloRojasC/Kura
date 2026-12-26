@@ -653,10 +653,18 @@ def create_app(
             role, content = message.get("role"), message.get("content")
             if role not in ("user", "assistant") or not isinstance(content, str):
                 return None
-            if not content.strip() or len(content) > 2000:
+            content = content.strip()
+            if role == "assistant":
+                # Earlier replies come back as history: never refuse them.
+                if content:
+                    clean_messages.append({"role": role, "content": content[:4000]})
+                continue
+            if not content or len(content) > 2000:
                 return None
-            clean_messages.append({"role": role, "content": content.strip()})
-        return clean_messages if clean_messages[-1]["role"] == "user" else None
+            clean_messages.append({"role": role, "content": content})
+        if not clean_messages or clean_messages[-1]["role"] != "user":
+            return None
+        return clean_messages
 
     async def chat_reply(request: Request) -> Response:
         if chat is None:
@@ -675,6 +683,7 @@ def create_app(
                 "actions": reply.actions,
                 "provider": reply.provider,
                 "tokens": {"input": reply.input_tokens, "output": reply.output_tokens},
+                "incomplete": reply.incomplete,
             }
         )
 

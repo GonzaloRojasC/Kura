@@ -371,7 +371,7 @@ describe("HttpBackend vault", () => {
 
 describe("HttpBackend chat", () => {
   it("sends the conversation and returns the reply with its actions", async () => {
-    const answer = { reply: "Listo.", actions: [{ type: "space_created", space: "Datos" }], provider: "claude:haiku", tokens: { input: 10, output: 2 } };
+    const answer = { reply: "Listo.", actions: [{ type: "space_created", space: "Datos" }], provider: "claude:haiku", tokens: { input: 10, output: 2 }, incomplete: false };
     const { backend, call } = setup(reply(200, answer));
     const messages = [{ role: "user" as const, content: "creá Datos" }];
 

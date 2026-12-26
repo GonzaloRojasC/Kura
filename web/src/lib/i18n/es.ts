@@ -136,6 +136,7 @@ export const ES = {
     thinking: "Pensando…",
     tokens: (n: number) => `${n} tokens`,
     newChat: "Nueva conversación",
+    incomplete: "No pude terminar, pero ya hice estos cambios:",
   },
   tags: {
     title: "ETIQUETAS",
