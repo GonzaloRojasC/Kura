@@ -265,6 +265,7 @@ def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags
         OpenAICompatibleSynthesizer,
     )
     from .thumb_backfill import ThumbnailBackfill
+    from .title_backfill import TitleBackfill
     from .worker import Worker
 
     fetcher = SafeFetcher()
@@ -299,6 +300,7 @@ def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags
     def chores() -> None:
         checker.run_once()
         backfill.run_once()
+        TitleBackfill(store).run_once()
         thumbs.prune(store)
 
     worker = Worker(settings, JobQueue(store), handler, idle_task=chores)
