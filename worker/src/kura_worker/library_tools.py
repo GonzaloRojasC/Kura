@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from .embeddings import VectorIndex
-from .store import INBOX, Store
+from .store import INBOX, SpaceCycleError, Store
 
 MAX_NAME = 60
 SEARCH_LIMIT = 8
@@ -64,9 +64,15 @@ class LibraryTools:
 
     def list_spaces(self) -> dict[str, Any]:
         listed = self._store.list_spaces()
+        names = {s["id"]: s["name"] for s in listed["spaces"]}
         return {
             "spaces": [
-                {"id": s["id"], "name": s["name"], "links": s["item_count"]}
+                {
+                    "id": s["id"],
+                    "name": s["name"],
+                    "links": s["item_count"],
+                    "parent": names.get(s["parent_id"]),
+                }
                 for s in listed["spaces"]
             ],
             "inbox": listed["inbox_count"],
@@ -75,13 +81,42 @@ class LibraryTools:
 
     # -- changes ------------------------------------------------------------
 
-    def create_space(self, name: str) -> dict[str, Any]:
+    def create_space(self, name: str, parent: str | None = None) -> dict[str, Any]:
         name = _name(name)
         if existing := self._find_space(name):
             return existing
-        space, _ = self._store.create_space(name)
-        self.actions.append({"type": "space_created", "space": space["name"]})
-        return {"id": space["id"], "name": space["name"]}
+        found = self._space(parent) if parent else None
+        space, _ = self._store.create_space(
+            name, parent_id=found["id"] if found else None
+        )
+        action = {"type": "space_created", "space": space["name"]}
+        if found:
+            action["parent"] = found["name"]
+        self.actions.append(action)
+        return {
+            "id": space["id"],
+            "name": space["name"],
+            "parent": found["name"] if found else None,
+        }
+
+    def move_space(self, space: str, parent: str | None) -> dict[str, Any]:
+        """Puts `space` inside `parent`, or at the top level with no parent."""
+        found = self._space(space)
+        target = self._space(parent) if parent else None
+        try:
+            self._store.move_space(found["id"], target["id"] if target else None)
+        except SpaceCycleError as error:
+            raise ToolError(
+                f"{found['name']} cannot go inside itself or its own subspaces"
+            ) from error
+        self.actions.append(
+            {
+                "type": "space_moved",
+                "space": found["name"],
+                "to": target["name"] if target else None,
+            }
+        )
+        return {"id": found["id"], "parent": target["name"] if target else None}
 
     def rename_space(self, space: str, name: str) -> dict[str, Any]:
         found = self._space(space)

@@ -481,6 +481,7 @@ def test_pushing_a_capture_creates_the_item_with_the_client_id_and_time(client, 
         "deletes": [],
         "space_creates": [],
         "space_renames": [],
+        "space_moves": [],
         "memberships": [],
         "space_deletes": [],
     }
@@ -594,7 +595,7 @@ def test_captures_are_applied_before_retries_and_deletes(client):
 def test_an_empty_or_malformed_push_is_handled(client):
     assert client.post("/api/sync", json={}).json()["results"] == {
         "captures": [], "retries": [], "deletes": [],
-        "space_creates": [], "space_renames": [], "memberships": [], "space_deletes": [],
+        "space_creates": [], "space_renames": [], "space_moves": [], "memberships": [], "space_deletes": [],
     }  # fmt: skip
     assert client.post("/api/sync", json={"captures": "x"}).status_code == 400
     assert client.post("/api/sync", content=b"nope").status_code == 400

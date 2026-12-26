@@ -108,9 +108,15 @@ def build_tools(lib: LibraryTools) -> list:
         )(wrap(lambda a: lib.list_spaces())),
         tool(
             "create_space",
-            "Create a space; returns the existing one if the name is taken.",
-            schema(["name"], name=string),
-        )(wrap(lambda a: lib.create_space(a["name"]))),
+            "Create a space; returns the existing one if the name is taken. "
+            "Optional `parent`: the space (name or id) to create it inside.",
+            schema(["name"], name=string, parent=string),
+        )(wrap(lambda a: lib.create_space(a["name"], a.get("parent")))),
+        tool(
+            "move_space",
+            "Put a space inside another (`parent`), or at the top level with no parent.",
+            schema(["space"], space=string, parent=string),
+        )(wrap(lambda a: lib.move_space(a["space"], a.get("parent")))),
         tool(
             "rename_space",
             "Rename a space, given by name or id.",

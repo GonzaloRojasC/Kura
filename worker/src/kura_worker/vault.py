@@ -15,7 +15,14 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .store import ITEM_COLUMNS, SpaceDeletedError, Store, item_from_row
+from .store import (
+    ITEM_COLUMNS,
+    SpaceCycleError,
+    SpaceDeletedError,
+    SpaceNotFoundError,
+    Store,
+    item_from_row,
+)
 from .thumbs import ThumbnailStore
 
 FORMAT = 1
@@ -37,7 +44,7 @@ def export_vault(store: Store, thumbs: ThumbnailStore | None, folder: Path) -> P
         spaces = [
             dict(row)
             for row in conn.execute(
-                "select id, name, created_at from spaces order by created_at"
+                "select id, name, created_at, parent_id from spaces order by created_at"
             )
         ]
     vault = {
@@ -89,12 +96,22 @@ def import_vault(
         raise VaultError("This vault was made by a different Kura version.")
 
     spaces_added = 0
-    for space in _records(vault.get("spaces")):
+    records = _records(vault.get("spaces"))
+    parents: list[tuple[str, str]] = []
+    for space in records:
         try:
             _, created = store.create_space(str(space["name"]), str(space["id"]))
         except (KeyError, SpaceDeletedError):
             continue  # deleted here on purpose: it stays deleted
         spaces_added += created
+        if created and space.get("parent_id"):
+            # After every space exists, so a parent listed later is found.
+            parents.append((str(space["id"]), str(space["parent_id"])))
+    for space_id, parent_id in parents:
+        try:
+            store.move_space(space_id, parent_id)
+        except (SpaceNotFoundError, SpaceCycleError, SpaceDeletedError):
+            continue  # its parent is gone here: it stays at the top
 
     added = kept = 0
     for item in _records(vault.get("items")):

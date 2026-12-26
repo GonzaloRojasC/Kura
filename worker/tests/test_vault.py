@@ -58,6 +58,7 @@ def test_export_writes_one_zip_with_library_full_text_spaces_and_thumbnails(
             "id": space_id,
             "name": "Data engineering",
             "created_at": vault["spaces"][0]["created_at"],
+            "parent_id": None,
         }
     ]
 
@@ -185,3 +186,19 @@ def test_a_damaged_thumbnail_entry_does_not_stop_the_import(store, tmp_path):
 
     assert result["items_added"] == 1
     assert fresh.get_item(item_id)["space_ids"]
+
+
+def test_subspaces_survive_a_vault_round_trip(store, tmp_path):
+    from kura_worker.store import Store
+    from kura_worker.vault import export_vault, import_vault
+
+    parent, _ = store.create_space("Cocina")
+    store.create_space("Postres", parent_id=parent["id"])
+    data = export_vault(store, None, tmp_path / "out").read_bytes()
+
+    other = Store(tmp_path / "other.db")
+    import_vault(other, None, data)
+
+    spaces = {s["name"]: s for s in other.list_spaces()["spaces"]}
+    assert spaces["Postres"]["parent_id"] == parent["id"]
+    other.close()
