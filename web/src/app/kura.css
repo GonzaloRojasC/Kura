@@ -405,3 +405,14 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
 /* Inline link-like button (agent sources). */
 .k-link { color: var(--k-text, #e8ecf4); text-align: left; text-decoration: underline; text-decoration-color: rgba(255, 255, 255, 0.25); text-underline-offset: 3px; }
 .k-link:hover { text-decoration-color: currentColor; }
+
+/* Library chat */
+.k-chat { display: flex; flex-direction: column; gap: 12px; }
+.k-chat-log { display: flex; flex-direction: column; gap: 10px; list-style: none; padding: 0; margin: 0; }
+.k-chat-log > li { max-width: 88%; padding: 10px 12px; border-radius: 12px; line-height: 1.5; white-space: pre-wrap; display: flex; flex-direction: column; gap: 6px; }
+.k-chat-me { align-self: flex-end; background: rgba(255, 255, 255, 0.08); }
+.k-chat-bot { align-self: flex-start; background: rgba(255, 255, 255, 0.03); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06); }
+.k-chat-actions { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #c9c9c9; }
+.k-chat-actions li::before { content: "✓ "; color: var(--accent, #ff5500); }
+.k-chat-form { display: flex; gap: 8px; }
+.k-chat-form .k-field { flex: 1; }

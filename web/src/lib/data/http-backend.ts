@@ -14,6 +14,8 @@ import type {
   SyncResult,
   VaultImport,
   AskAnswer,
+  ChatMessage,
+  ChatReply,
   TagSuggestion,
   TokenUsage,
 } from "./types";
@@ -128,6 +130,11 @@ export class HttpBackend implements KuraBackend {
   /** Answers from the saved links: search on the PC first, the model last. */
   ask(question: string): Promise<AskAnswer> {
     return this.request<AskAnswer>("POST", "/api/ask", { question });
+  }
+
+  /** One turn of the library chat; its model may search and organize spaces. */
+  chat(messages: ChatMessage[]): Promise<ChatReply> {
+    return this.request<ChatReply>("POST", "/api/chat", { messages });
   }
 
   async tagSuggestions(): Promise<TagSuggestion[]> {

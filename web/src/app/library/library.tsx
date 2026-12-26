@@ -25,7 +25,7 @@ import { inWindow, type TimeWindow } from "@/lib/ui/time";
 
 import { DeviceList } from "./devices";
 import { VaultActions } from "./vault";
-import { AskPanel } from "./ask";
+import { ChatPanel } from "./chat";
 import { TagSuggestions } from "./tag-suggestions";
 import { SpaceActions, SpacesList } from "./spaces";
 import { SyncBar } from "./sync-bar";
@@ -566,13 +566,7 @@ export function Library() {
       )}
       {panel === "ask" && desktop && (
         <Panel title={ES.ask.title} onClose={closePanel}>
-          <AskPanel
-            backend={desktop}
-            onOpen={(id) => {
-              closePanel();
-              setOpenId(id);
-            }}
-          />
+          <ChatPanel backend={desktop} onChanged={refresh} />
         </Panel>
       )}
       {panel === "spaces" && (

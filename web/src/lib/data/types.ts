@@ -74,6 +74,25 @@ export interface AskAnswer {
   tokens: { input: number; output: number };
 }
 
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+/** What the chat changed in the library, for the person to see. */
+export type ChatAction =
+  | { type: "space_created"; space: string }
+  | { type: "space_renamed"; space: string; from: string }
+  | { type: "links_added"; space: string; count: number }
+  | { type: "links_removed"; space: string; count: number };
+
+export interface ChatReply {
+  reply: string;
+  actions: ChatAction[];
+  provider: string | null;
+  tokens: { input: number | null; output: number | null };
+}
+
 /** A possible duplicate tag the PC found; the owner decides. */
 export interface TagSuggestion {
   tag: string;

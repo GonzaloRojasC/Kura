@@ -368,3 +368,18 @@ describe("HttpBackend vault", () => {
     await expect(backend.importVault(new Blob(["junk"]))).rejects.toBeInstanceOf(KuraError);
   });
 });
+
+describe("HttpBackend chat", () => {
+  it("sends the conversation and returns the reply with its actions", async () => {
+    const answer = { reply: "Listo.", actions: [{ type: "space_created", space: "Datos" }], provider: "claude:haiku", tokens: { input: 10, output: 2 } };
+    const { backend, call } = setup(reply(200, answer));
+    const messages = [{ role: "user" as const, content: "creá Datos" }];
+
+    const result = await backend.chat(messages);
+
+    expect(call().url).toBe("http://pc:8765/api/chat");
+    expect(call().init.method).toBe("POST");
+    expect(JSON.parse(String(call().init.body))).toEqual({ messages });
+    expect(result).toEqual(answer);
+  });
+});
