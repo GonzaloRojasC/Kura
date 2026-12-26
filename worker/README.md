@@ -29,6 +29,7 @@ uv run pytest                      # no network, no Claude calls
 | `KURA_WORKER_ID` | computer name | Name shown in the worker status |
 | `KURA_POLL_INTERVAL` / `KURA_HEARTBEAT_INTERVAL` / `KURA_JOB_TIMEOUT` | 5 / 30 / 600 s | Worker timings |
 | `KURA_LLM_*` | unset | Optional free model tried before Claude (below) |
+| `KURA_GROQ_API_KEY` | unset | Optional Groq key: video audio is transcribed there first (below) |
 | `DATABASE_URL` | unset | Only for `import-supabase` |
 
 ## API and sync
@@ -138,10 +139,27 @@ by the API threads and the worker threads behind a lock.
 |---|---|---|
 | YouTube video (`watch`, `shorts`, `live`, `embed`) | oEmbed for the details, captions with `youtube-transcript-api` (manual before automatic, Spanish, then English, then any) | title, channel, thumbnail, captions as one timestamped paragraph per minute |
 | Any other page | `trafilatura` for the article text and metadata | title, author, date, image, language, text as Markdown |
-| Pages that only serve preview tags (Instagram, TikTok, X…) | the same, falling back to the preview description | title, image, description as the text |
+| Video posts (Facebook, Instagram, TikTok, LinkedIn, X) | `yt-dlp` downloads the audio, Whisper transcribes it | the post's real title, author, image, its text plus the transcript |
+| Posts with no video, or that need a login | preview tags, as for any page | title, image, description as the text |
 
-A video without captions is still saved with its details. Pages that are not
-HTML (PDFs, images) fail with a message for now.
+A YouTube video without captions is transcribed the same way. Pages that are
+not HTML (PDFs, images) fail with a message for now.
+
+### Transcribing videos
+
+The audio goes into a throwaway folder and is deleted as soon as it is
+transcribed, also when something fails. Videos longer than 30 minutes keep
+their details but are not transcribed; a failed transcription never fails the
+link, it keeps the post text.
+
+- **Local (default):** faster-whisper's `small` model, downloaded once (about
+  460 MB) into `models/whisper` in the data folder. It runs on the CPU: 45 s of
+  audio take about 12 s. It uses an NVIDIA GPU when its CUDA 12 libraries
+  (cuBLAS, cuDNN) are installed.
+- **Groq (optional):** with `KURA_GROQ_API_KEY` set, audio goes to Groq's hosted
+  Whisper (`whisper-large-v3-turbo`, free tier, files up to 25 MB) first, and
+  to the local model when Groq fails. The key is read from the environment
+  only; it is never stored or exported.
 
 ## Summaries, key points and tags
 
