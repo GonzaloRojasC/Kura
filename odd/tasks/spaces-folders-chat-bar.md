@@ -16,7 +16,7 @@ Objective: nested spaces shown as folders, a chat side bar with sources, a Ctrl+
 | ID | Specs | Route | Status | Evidence |
 |---|---|---|---|---|
 | T1 | S3, S5 | inline | done | eslint/tsc clean, 268 web tests; unpin blurs focus inside and collapses unless hovered |
-| T2 | S4 | inline | pending | |
+| T2 | S4 | inline | done | 666 worker + 269 web tests; switch in meta, GET/PUT /api/settings (loopback), router reads it per job; CPU half cores, beam_size=1 |
 | T3 | S1 | inline | pending | worker + phone store + sync (Risk item 1: persisted schema) |
 | T4 | S1 | inline | pending | folder view in web |
 | T5 | S2 | inline | pending | chat side bar + sources |

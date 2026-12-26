@@ -6,6 +6,7 @@ short posts (45 s of audio in about 12 s with the small model).
 """
 
 import logging
+import os
 import threading
 from pathlib import Path
 
@@ -19,8 +20,16 @@ MODEL = "small"
 def _whisper(model: str, device: str, compute_type: str, download_root: str):
     from faster_whisper import WhisperModel
 
+    options = {}
+    if device == "cpu":
+        # Half the cores: the computer stays usable while a video is transcribed.
+        options["cpu_threads"] = max(1, (os.cpu_count() or 2) // 2)
     return WhisperModel(
-        model, device=device, compute_type=compute_type, download_root=download_root
+        model,
+        device=device,
+        compute_type=compute_type,
+        download_root=download_root,
+        **options,
     )
 
 
@@ -58,7 +67,10 @@ class LocalWhisper:
         log.info("Whisper %s loaded on %s", self._name, device)
 
     def _run(self, audio: Path) -> Transcript:
-        segments, info = self._model.transcribe(str(audio), vad_filter=True)
+        # Greedy decoding and skipping silence: far less work, nearly the same text.
+        segments, info = self._model.transcribe(
+            str(audio), vad_filter=True, beam_size=1, condition_on_previous_text=False
+        )
         text = " ".join(s.text.strip() for s in segments).strip()
         return Transcript(text=text, language=info.language, engine="local")
 

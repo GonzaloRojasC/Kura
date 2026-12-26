@@ -132,6 +132,15 @@ export class HttpBackend implements KuraBackend {
     return this.request<AskAnswer>("POST", "/api/ask", { question });
   }
 
+  /** Whether the PC downloads and transcribes video posts. */
+  async transcribeVideos(): Promise<boolean> {
+    return (await this.request<{ transcribe_videos: boolean }>("GET", "/api/settings")).transcribe_videos;
+  }
+
+  async setTranscribeVideos(on: boolean): Promise<boolean> {
+    return (await this.request<{ transcribe_videos: boolean }>("PUT", "/api/settings", { transcribe_videos: on })).transcribe_videos;
+  }
+
   /** One turn of the library chat; its model may search and organize spaces. */
   chat(messages: ChatMessage[]): Promise<ChatReply> {
     return this.request<ChatReply>("POST", "/api/chat", { messages });

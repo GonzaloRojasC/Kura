@@ -687,6 +687,18 @@ def create_app(
             }
         )
 
+    async def get_settings(request: Request) -> Response:
+        on = await run_in_threadpool(store.transcribe_videos)
+        return JSONResponse({"transcribe_videos": on})
+
+    async def put_settings(request: Request) -> Response:
+        body = await body_of(request)
+        on = body.get("transcribe_videos") if isinstance(body, dict) else None
+        if not isinstance(on, bool):
+            return error("invalid_settings", 400)
+        await run_in_threadpool(store.set_transcribe_videos, on)
+        return JSONResponse({"transcribe_videos": on})
+
     async def tag_suggestions(request: Request) -> Response:
         found = await run_in_threadpool(store.tag_suggestions)
         return JSONResponse({"suggestions": found})
@@ -735,6 +747,8 @@ def create_app(
         Route("/api/tags/merge", loopback_only(merge_tags), methods=["POST"]),
         Route("/api/ask", loopback_only(ask), methods=["POST"]),
         Route("/api/chat", loopback_only(chat_reply), methods=["POST"]),
+        Route("/api/settings", loopback_only(get_settings), methods=["GET"]),
+        Route("/api/settings", loopback_only(put_settings), methods=["PUT"]),
         Route("/api/tags/dismiss", loopback_only(dismiss_tag), methods=["POST"]),
         Route("/api/pairing/info", loopback_only(pairing_info), methods=["GET"]),
         Route("/api/pairing", loopback_only(create_pairing), methods=["POST"]),

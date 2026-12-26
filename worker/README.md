@@ -158,11 +158,17 @@ keeps the post text.
 - **Local (default):** faster-whisper's `small` model, downloaded once (about
   460 MB) into `models/whisper` in the data folder. It runs on the CPU: 45 s of
   audio take about 12 s. It uses an NVIDIA GPU when its CUDA 12 libraries
-  (cuBLAS, cuDNN) are installed.
+  (cuBLAS, cuDNN) are installed. On the CPU it uses half the cores and greedy
+  decoding (`beam_size=1`), skipping silence, so the computer stays usable.
 - **Groq (optional):** with `KURA_GROQ_API_KEY` set, audio goes to Groq's hosted
   Whisper (`whisper-large-v3-turbo`, free tier, files up to 25 MB) first, and
   to the local model when Groq fails. The key is read from the environment
   only; it is never stored or exported.
+
+Switch it off in the desktop app (**Dispositivos → Transcribir videos**), or
+with `PUT /api/settings {"transcribe_videos": false}` from the PC itself: video
+posts are then saved from their preview only and nothing is downloaded. The
+choice is kept in the database and read for every link; it starts on.
 
 ## Summaries, key points and tags
 

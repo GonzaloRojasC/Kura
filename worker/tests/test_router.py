@@ -121,3 +121,32 @@ def test_social_titles_are_cleaned_for_their_source_only():
 
     assert (post.title, post.author) == ("Arroz que no se pega", "Chef Ana")
     assert same_page_as_web.title.startswith("Chef Ana en Instagram")
+
+
+def test_with_transcription_off_nothing_is_downloaded():
+    from .test_video_extractor import INFO, FakeDownloader, FakeTranscriber
+
+    reel = "https://www.instagram.com/reel/abc/"
+    watch = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    oembed = FetchedPage(
+        oembed_url(watch), "application/json", fixture_bytes("youtube_oembed.json")
+    )
+    fetcher = FakeFetcher(
+        {reel: html_page(reel, "social_post.html"), oembed_url(watch): oembed}
+    )
+    downloader = FakeDownloader(INFO)
+    extract = ContentExtractor(
+        fetcher,
+        FakeTranscripts(),
+        downloader,
+        FakeTranscriber(),
+        enabled=lambda: False,
+    )
+
+    post = extract(job("instagram", reel))
+    video = extract(job("youtube", watch))
+
+    assert downloader.folders == []
+    assert "transcript" not in post.metadata
+    assert video.metadata["captions"] == "none"
+    assert "transcript" not in video.metadata

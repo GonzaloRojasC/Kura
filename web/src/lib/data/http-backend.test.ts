@@ -383,3 +383,16 @@ describe("HttpBackend chat", () => {
     expect(result).toEqual(answer);
   });
 });
+
+describe("HttpBackend settings", () => {
+  it("reads and switches video transcription", async () => {
+    const { backend, call } = setup(reply(200, { transcribe_videos: false }));
+
+    const result = await backend.setTranscribeVideos(false);
+
+    expect(call().url).toBe("http://pc:8765/api/settings");
+    expect(call().init.method).toBe("PUT");
+    expect(JSON.parse(String(call().init.body))).toEqual({ transcribe_videos: false });
+    expect(result).toBe(false);
+  });
+});

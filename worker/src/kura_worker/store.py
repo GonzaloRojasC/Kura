@@ -193,6 +193,7 @@ MAX_LIMIT = 500
 
 # Bumped when the canonical URL rules change; opening an older library re-applies them.
 CANONICAL_VERSION = "2"
+TRANSCRIBE_KEY = "transcribe_videos"
 PAIRING_LIFETIME = timedelta(minutes=5)
 
 log = logging.getLogger(__name__)
@@ -415,6 +416,13 @@ class Store:
             conn.execute(
                 "insert or replace into meta (key, value) values (?, ?)", (key, value)
             )
+
+    def transcribe_videos(self) -> bool:
+        """Whether video posts are downloaded and transcribed; on unless switched off."""
+        return self.get_meta(TRANSCRIBE_KEY) != "0"
+
+    def set_transcribe_videos(self, on: bool) -> None:
+        self.set_meta(TRANSCRIBE_KEY, "1" if on else "0")
 
     def tag_counts(self) -> list[tuple[str, int]]:
         """Every tag in use and on how many links, most used first."""

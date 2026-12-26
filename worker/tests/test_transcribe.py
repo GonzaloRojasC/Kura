@@ -10,7 +10,8 @@ class FakeModel:
         self.device = device
         self.error = error
 
-    def transcribe(self, path, vad_filter):
+    def transcribe(self, path, **options):
+        self.options = options
         if self.error:
             raise self.error
         segments = [SimpleNamespace(text=" hola "), SimpleNamespace(text="mundo ")]
@@ -187,11 +188,11 @@ class FlakyGpuModel(FakeModel):
         super().__init__(device)
         self.runs = 0
 
-    def transcribe(self, path, vad_filter):
+    def transcribe(self, path, **options):
         self.runs += 1
         if self.device == "cuda" and self.runs > 1:
             raise RuntimeError("CUDA failed with error out of memory")
-        return super().transcribe(path, vad_filter)
+        return super().transcribe(path, **options)
 
 
 def test_moves_to_the_cpu_when_the_gpu_fails_after_working(tmp_path):
@@ -224,3 +225,40 @@ def test_bad_audio_on_the_gpu_is_raised_and_keeps_the_gpu(tmp_path):
     with pytest.raises(RuntimeError, match="Invalid data"):
         whisper.transcribe(tmp_path / "b.m4a")
     assert made == ["cuda"]
+
+
+def test_transcription_is_light_on_the_cpu(tmp_path):
+    models = []
+
+    def factory(name, device, compute, root):
+        models.append(FakeModel(device))
+        return models[-1]
+
+    LocalWhisper(tmp_path / "m", factory=factory, has_gpu=lambda: False).transcribe(
+        tmp_path / "a.m4a"
+    )
+
+    # Greedy decoding and voice detection: much less work for nearly the same text.
+    assert models[0].options["beam_size"] == 1
+    assert models[0].options["vad_filter"] is True
+
+
+def test_the_cpu_model_uses_half_the_cores(monkeypatch):
+    import sys
+    import types
+
+    seen = {}
+
+    class Whisper:
+        def __init__(self, model, **options):
+            seen.update(options)
+
+    monkeypatch.setitem(
+        sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Whisper)
+    )
+    monkeypatch.setattr("os.cpu_count", lambda: 8)
+    from kura_worker.transcribe import _whisper
+
+    _whisper("small", "cpu", "int8", "root")
+
+    assert seen["cpu_threads"] == 4

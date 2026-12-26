@@ -421,3 +421,12 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
 .k-chip-add { padding: 7px 10px; color: var(--text); }
 .k-chip-form { display: inline-flex; }
 .k-chip-input { width: 160px; outline: none; border: 1px solid rgba(255, 255, 255, 0.14); color: var(--text); }
+
+/* On/off switch */
+.k-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.k-switch-row > span { display: flex; flex-direction: column; gap: 4px; }
+.k-switch { position: relative; flex: none; width: 42px; height: 24px; border-radius: 999px; background: var(--card-2); transition: background 0.2s; }
+.k-switch i { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform 0.2s, background 0.2s; }
+.k-switch[aria-checked="true"] { background: var(--accent); }
+.k-switch[aria-checked="true"] i { transform: translateX(18px); background: #fff; }
+.k-switch:disabled { opacity: 0.6; }

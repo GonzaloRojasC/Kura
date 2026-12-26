@@ -26,6 +26,7 @@ import { inWindow, type TimeWindow } from "@/lib/ui/time";
 import { DeviceList } from "./devices";
 import { VaultActions } from "./vault";
 import { ChatPanel } from "./chat";
+import { TranscribeSetting } from "./transcribe-setting";
 import { TagSuggestions } from "./tag-suggestions";
 import { SpaceActions, SpacesList } from "./spaces";
 import { SyncBar } from "./sync-bar";
@@ -577,6 +578,7 @@ export function Library() {
         <Panel title={ES.devices.title} onClose={closePanel}>
           <DeviceList backend={desktop} />
           <TagSuggestions backend={desktop} />
+          <TranscribeSetting backend={desktop} />
           <VaultActions backend={desktop} />
         </Panel>
       )}

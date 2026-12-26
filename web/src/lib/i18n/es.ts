@@ -146,6 +146,12 @@ export const ES = {
     dismiss: "No",
     usage: (summaries: number, questions: number) => `Tokens usados: ${summaries} en resúmenes, ${questions} en preguntas.`,
   },
+  transcribe: {
+    title: "VIDEOS",
+    label: "Transcribir videos",
+    onHint: "Tu PC descarga el audio y lo transcribe (hasta 10 minutos) para resumir mejor. Usa CPU un rato.",
+    offHint: "Apagado: los videos se guardan solo con su descripción, sin descargar nada.",
+  },
   vault: {
     title: "BÓVEDA",
     hint: "Un solo archivo con tus enlaces, espacios y miniaturas. Guárdalo donde quieras como respaldo.",

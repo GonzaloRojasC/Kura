@@ -1,5 +1,6 @@
 """Picks the extractor for each job."""
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from ..queue import ClaimedJob
@@ -24,7 +25,10 @@ class ContentExtractor:
         transcripts: Transcripts,
         downloader: AudioDownloader | None = None,
         transcriber: Transcriber | None = None,
+        enabled: Callable[[], bool] = lambda: True,
     ) -> None:
+        # Read per job: the owner can switch video downloads off from the desktop app.
+        self._enabled = enabled
         self._fetcher = fetcher
         self._transcripts = transcripts
         self._downloader = downloader
@@ -41,18 +45,17 @@ class ContentExtractor:
         url = job.canonical_url
         if job.source == "youtube" and video_id(url):
             result = extract_youtube(url, self._fetcher, self._transcripts)
-            if (
-                result.metadata.get("captions") == "none"
-                and self._downloader
-                and self._transcriber
-            ):
+            if result.metadata.get("captions") == "none" and self._can_transcribe():
                 return self._with_transcript(url, result)
             return result
-        if job.source in VIDEO_SOURCES and self._downloader and self._transcriber:
+        if job.source in VIDEO_SOURCES and self._can_transcribe():
             return extract_video_post(
                 url, self._fetcher, self._downloader, self._transcriber
             )
         return extract_web_page(url, self._fetcher)
+
+    def _can_transcribe(self) -> bool:
+        return bool(self._downloader and self._transcriber and self._enabled())
 
     def _with_transcript(self, url: str, result: Extraction) -> Extraction:
         transcript = transcribe_url(url, self._downloader, self._transcriber)

@@ -294,6 +294,7 @@ def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags
             youtube_transcripts(),
             YtDlpDownloader(),
             _build_transcriber(settings),
+            enabled=store.transcribe_videos,
         ),
         FallbackSynthesizer(writers),
         thumbs=thumbs,
