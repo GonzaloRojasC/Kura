@@ -13,6 +13,7 @@ import re
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 from claude_agent_sdk import (
@@ -156,8 +157,11 @@ def build_tools(lib: LibraryTools) -> list:
 
 
 def conversation_prompt(
-    messages: Sequence[dict[str, str]], today: str | None = None
+    messages: Sequence[dict[str, str]],
+    today: str | None = None,
+    tz_offset: int | None = None,
 ) -> str:
+    """`tz_offset`: minutes behind UTC (300 is UTC-05:00), as browsers give it."""
     lines = []
     for message in list(messages)[-HISTORY:]:
         who = "Person" if message["role"] == "user" else "Assistant"
@@ -167,8 +171,19 @@ def conversation_prompt(
         + "\n\n".join(lines)
         + "\n</conversation>\n\n"
         + (f"Today is {today}. " if today else "")
+        + (
+            f"The person's local time is {_utc_label(tz_offset)}: give times in it. "
+            if tz_offset is not None
+            else ""
+        )
         + "Reply to the person's last message."
     )
+
+
+def _utc_label(tz_offset: int) -> str:
+    minutes = -tz_offset
+    sign = "+" if minutes >= 0 else "-"
+    return f"UTC{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
 
 
 class ChatAgent:
@@ -185,7 +200,9 @@ class ChatAgent:
         self._model = model
         self._query = query
 
-    def reply(self, messages: Sequence[dict[str, str]]) -> ChatReply:
+    def reply(
+        self, messages: Sequence[dict[str, str]], tz_offset: int | None = None
+    ) -> ChatReply:
         lib = self._library()
         tools = build_tools(lib)
         server = create_sdk_mcp_server(SERVER, tools=tools)
@@ -204,7 +221,8 @@ class ChatAgent:
             )
             result = asyncio.run(
                 self._run(
-                    conversation_prompt(messages, self._store.now()[:10]), options
+                    conversation_prompt(messages, self._today(tz_offset), tz_offset),
+                    options,
                 )
             )
         failed = result is None or result.is_error
@@ -242,6 +260,10 @@ class ChatAgent:
                 output_tokens=reply.output_tokens,
             )
         return reply
+
+    def _today(self, tz_offset: int | None) -> str:
+        now = datetime.fromisoformat(self._store.now())
+        return (now - timedelta(minutes=tz_offset or 0)).date().isoformat()
 
     def _library(self) -> LibraryTools:
         return LibraryTools(self._store, self._vectors)

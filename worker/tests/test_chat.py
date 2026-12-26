@@ -95,10 +95,11 @@ class FakeChat:
         self.fail = fail
         self.messages = None
 
-    def reply(self, messages):
+    def reply(self, messages, tz_offset=None):
         from kura_worker.chat import ChatReply
 
         self.messages = messages
+        self.tz_offset = tz_offset
         if self.fail:
             raise RuntimeError("down")
         return ChatReply(
@@ -136,6 +137,7 @@ def test_the_chat_endpoint_replies_with_the_actions(store):
         "tokens": {"input": 10, "output": 2},
         "incomplete": False,
         "sources": [],
+        "chat_id": None,
     }
     assert chat.messages == messages
 

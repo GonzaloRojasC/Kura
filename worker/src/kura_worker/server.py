@@ -694,14 +694,34 @@ def create_app(
     async def chat_reply(request: Request) -> Response:
         if chat is None:
             return error("agent_unavailable", 503)
-        messages = conversation_of(await body_of(request))
+        body = await body_of(request)
+        messages = conversation_of(body)
         if messages is None:
             return error("invalid_question", 400)
+        chat_id = body.get("chat_id")
+        if chat_id is not None:
+            chat_id = _valid_uuid(chat_id)
+            if chat_id is None:
+                return error("invalid_chat", 400)
+        offset = body.get("tz_offset")
+        # Minutes behind UTC, as the browser's getTimezoneOffset gives them.
+        if not isinstance(offset, int) or isinstance(offset, bool) or abs(offset) > 840:
+            offset = None
         try:
-            reply = await run_in_threadpool(chat.reply, messages)
+            reply = await run_in_threadpool(chat.reply, messages, tz_offset=offset)
         except Exception:
             log.exception("The library chat could not answer")
             return error("agent_unavailable", 502)
+        if chat_id is not None:
+            answer = reply.text or ""
+            await run_in_threadpool(
+                store.save_chat_turn,
+                chat_id,
+                messages[-1]["content"],
+                answer,
+                reply.actions,
+                reply.sources,
+            )
         return JSONResponse(
             {
                 "reply": reply.text,
@@ -710,8 +730,23 @@ def create_app(
                 "tokens": {"input": reply.input_tokens, "output": reply.output_tokens},
                 "incomplete": reply.incomplete,
                 "sources": reply.sources,
+                "chat_id": chat_id,
             }
         )
+
+    async def list_chats(request: Request) -> Response:
+        return JSONResponse({"chats": await run_in_threadpool(store.list_chats)})
+
+    async def get_chat(request: Request) -> Response:
+        chat_id = _valid_uuid(request.path_params["id"])
+        found = chat_id and await run_in_threadpool(store.get_chat, chat_id)
+        return JSONResponse(found) if found else error("not_found", 404)
+
+    async def delete_chat(request: Request) -> Response:
+        chat_id = _valid_uuid(request.path_params["id"])
+        if not chat_id or not await run_in_threadpool(store.delete_chat, chat_id):
+            return error("not_found", 404)
+        return Response(status_code=204)
 
     async def get_settings(request: Request) -> Response:
         on = await run_in_threadpool(store.transcribe_videos)
@@ -773,6 +808,9 @@ def create_app(
         Route("/api/tags/merge", loopback_only(merge_tags), methods=["POST"]),
         Route("/api/ask", loopback_only(ask), methods=["POST"]),
         Route("/api/chat", loopback_only(chat_reply), methods=["POST"]),
+        Route("/api/chats", loopback_only(list_chats), methods=["GET"]),
+        Route("/api/chats/{id}", loopback_only(get_chat), methods=["GET"]),
+        Route("/api/chats/{id}", loopback_only(delete_chat), methods=["DELETE"]),
         Route("/api/settings", loopback_only(get_settings), methods=["GET"]),
         Route("/api/settings", loopback_only(put_settings), methods=["PUT"]),
         Route("/api/tags/dismiss", loopback_only(dismiss_tag), methods=["POST"]),

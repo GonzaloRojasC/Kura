@@ -38,6 +38,8 @@ from .urls import InvalidUrlError, normalize_url
 
 Clock = Callable[[], datetime]
 
+CHAT_TITLE = 60  # characters of the first question kept as a chat's name
+
 SCHEMA = """
 create table if not exists items (
   id text primary key,
@@ -151,6 +153,24 @@ create table if not exists token_log (
   input_tokens integer,
   output_tokens integer
 );
+
+create table if not exists chats (
+  id text primary key,
+  title text not null,
+  created_at text not null,
+  updated_at text not null
+);
+
+create table if not exists chat_messages (
+  id integer primary key,
+  chat_id text not null references chats(id) on delete cascade,
+  role text not null,
+  content text not null,
+  actions text not null default '[]',
+  sources text not null default '[]',
+  created_at text not null
+);
+create index if not exists chat_messages_chat_idx on chat_messages (chat_id, id);
 
 create table if not exists meta (key text primary key, value text not null);
 insert or ignore into meta (key, value) values ('rev', '0');
@@ -541,6 +561,82 @@ class Store:
             " values (?, ?, ?, ?, ?, ?)",
             (self.now(), kind, item_id, provider, input_tokens, output_tokens),
         )
+
+    # -- chat history -------------------------------------------------------
+
+    def save_chat_turn(
+        self,
+        chat_id: str,
+        question: str,
+        answer: str,
+        actions: list[dict[str, Any]],
+        sources: list[dict[str, Any]],
+    ) -> None:
+        """Appends one question and its answer; the first question names the chat."""
+        stamp = self.now()
+        title = question if len(question) <= CHAT_TITLE else question[:CHAT_TITLE] + "…"
+        with self.write() as conn:
+            conn.execute(
+                "insert into chats (id, title, created_at, updated_at) values (?, ?, ?, ?)"
+                " on conflict(id) do update set updated_at = excluded.updated_at",
+                (chat_id, title, stamp, stamp),
+            )
+            conn.executemany(
+                "insert into chat_messages (chat_id, role, content, actions, sources,"
+                " created_at) values (?, ?, ?, ?, ?, ?)",
+                [
+                    (chat_id, "user", question, "[]", "[]", stamp),
+                    (
+                        chat_id,
+                        "assistant",
+                        answer,
+                        json.dumps(actions, ensure_ascii=False),
+                        json.dumps(sources, ensure_ascii=False),
+                        stamp,
+                    ),
+                ],
+            )
+
+    def list_chats(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self.read() as conn:
+            rows = conn.execute(
+                "select c.id, c.title, c.created_at, c.updated_at,"
+                " (select count(*) from chat_messages m where m.chat_id = c.id)"
+                " as messages from chats c order by c.updated_at desc, c.rowid desc"
+                " limit ?",
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_chat(self, chat_id: str) -> dict[str, Any] | None:
+        with self.read() as conn:
+            chat = conn.execute(
+                "select id, title, created_at, updated_at from chats where id = ?",
+                (chat_id,),
+            ).fetchone()
+            if chat is None:
+                return None
+            rows = conn.execute(
+                "select role, content, actions, sources, created_at from chat_messages"
+                " where chat_id = ? order by id",
+                (chat_id,),
+            ).fetchall()
+        messages = [
+            {
+                **dict(row),
+                "actions": json.loads(row["actions"]),
+                "sources": json.loads(row["sources"]),
+            }
+            for row in rows
+        ]
+        return {"chat": dict(chat), "messages": messages}
+
+    def delete_chat(self, chat_id: str) -> bool:
+        with self.write() as conn:
+            conn.execute("delete from chat_messages where chat_id = ?", (chat_id,))
+            return (
+                conn.execute("delete from chats where id = ?", (chat_id,)).rowcount > 0
+            )
 
     def token_usage(self) -> dict[str, dict[str, int]]:
         """Calls and tokens per kind; calls with no reported count add zero tokens."""
