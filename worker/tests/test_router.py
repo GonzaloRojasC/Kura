@@ -66,3 +66,46 @@ def test_video_sources_are_transcribed_when_a_downloader_is_set():
     # Articles never go through yt-dlp.
     assert extract(job("article", article)).author == "Lucía Fernández"
     assert len(downloader.folders) == 1
+
+
+def test_youtube_videos_without_captions_are_transcribed():
+    from .test_video_extractor import INFO, FakeDownloader, FakeTranscriber
+
+    watch = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    oembed = FetchedPage(
+        oembed_url(watch), "application/json", fixture_bytes("youtube_oembed.json")
+    )
+    downloader = FakeDownloader(INFO)
+    extract = ContentExtractor(
+        FakeFetcher({oembed_url(watch): oembed}),
+        FakeTranscripts(),
+        downloader,
+        FakeTranscriber(),
+    )
+
+    result = extract(job("youtube", watch))
+
+    assert result.content_md == "hola a todos"
+    assert result.language == "es"
+    assert result.metadata["captions"] == "none"
+    assert result.metadata["transcript"] == "local"
+    assert not downloader.folders[0].exists()
+
+
+def test_youtube_videos_with_captions_are_not_downloaded():
+    from .test_video_extractor import INFO, FakeDownloader, FakeTranscriber
+
+    watch = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    oembed = FetchedPage(
+        oembed_url(watch), "application/json", fixture_bytes("youtube_oembed.json")
+    )
+    downloader = FakeDownloader(INFO)
+    extract = ContentExtractor(
+        FakeFetcher({oembed_url(watch): oembed}),
+        FakeTranscripts([SPANISH]),
+        downloader,
+        FakeTranscriber(),
+    )
+
+    assert extract(job("youtube", watch)).metadata["captions"] != "none"
+    assert downloader.folders == []

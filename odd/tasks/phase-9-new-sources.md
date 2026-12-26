@@ -14,7 +14,7 @@ Objective: read what is said in videos without captions (Facebook, Instagram, Ti
 |---|---|---|---|---|
 | T1 | S1, S3, S4, S5 | inline | done | 598 tests; real FB video: real title, author Skool, es transcript in 67 s (first model download, 464 MB), no audio left |
 | T2 | S2 | inline | done | 604 tests; Groq not run live (no key) |
-| T3 | S1 | inline | pending | |
+| T3 | S1 | inline | done | 606 tests; yt-dlp YouTube audio download works live (6.5 s) |
 | T4 | S1–S5 | inline | pending | |
 
 T1: yt-dlp audio download in a throwaway folder + local faster-whisper + video-post extractor with yt-dlp's title, author, description. T2: Groq transcriber first, local fallback, settings. T3: captionless YouTube uses the audio path. T4: real links, docs, RDD, install.

@@ -93,6 +93,19 @@ def extract_video_post(
         return _build(info, transcript, transcript.engine, max_chars)
 
 
+def transcribe_url(
+    url: str, downloader: AudioDownloader, transcriber: Transcriber
+) -> Transcript | None:
+    """What is said in a video, or None when it cannot be downloaded or read."""
+    with tempfile.TemporaryDirectory(prefix="kura-audio-") as folder:
+        try:
+            info = downloader.download(url, Path(folder))
+            return transcriber.transcribe(info.audio)
+        except Exception as error:  # noqa: BLE001 - the item keeps what it already has
+            log.info("Could not transcribe %s (%s)", url, error)
+            return None
+
+
 def _build(
     info: VideoInfo, transcript: Transcript | None, kind: str, max_chars: int
 ) -> Extraction:

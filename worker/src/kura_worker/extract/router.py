@@ -1,9 +1,11 @@
 """Picks the extractor for each job."""
 
+from dataclasses import replace
+
 from ..queue import ClaimedJob
 from . import Extraction
 from .fetch import Fetcher
-from .video import AudioDownloader, Transcriber, extract_video_post
+from .video import AudioDownloader, Transcriber, extract_video_post, transcribe_url
 from .web import extract_web_page
 from .youtube import Transcripts, extract_youtube, video_id
 
@@ -30,9 +32,27 @@ class ContentExtractor:
     def __call__(self, job: ClaimedJob) -> Extraction:
         url = job.canonical_url
         if job.source == "youtube" and video_id(url):
-            return extract_youtube(url, self._fetcher, self._transcripts)
+            result = extract_youtube(url, self._fetcher, self._transcripts)
+            if (
+                result.metadata.get("captions") == "none"
+                and self._downloader
+                and self._transcriber
+            ):
+                return self._with_transcript(url, result)
+            return result
         if job.source in VIDEO_SOURCES and self._downloader and self._transcriber:
             return extract_video_post(
                 url, self._fetcher, self._downloader, self._transcriber
             )
         return extract_web_page(url, self._fetcher)
+
+    def _with_transcript(self, url: str, result: Extraction) -> Extraction:
+        transcript = transcribe_url(url, self._downloader, self._transcriber)
+        if transcript is None or not transcript.text:
+            return result
+        return replace(
+            result,
+            content_md=transcript.text,
+            language=transcript.language,
+            metadata={**result.metadata, "transcript": transcript.engine},
+        )
