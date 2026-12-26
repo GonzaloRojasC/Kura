@@ -180,6 +180,26 @@ for that item, and the log says why. Each item records who wrote its summary in
 If you run OmniRoute, keep it listening on `127.0.0.1` only, so nobody on your
 network can use your provider keys through it.
 
+## Search, tags and questions
+
+- **Search by meaning.** `GET /api/items?q=` merges word search (SQLite FTS5)
+  with meaning search: a small multilingual model
+  (`paraphrase-multilingual-MiniLM-L12-v2`, about 240 MB, downloaded once into
+  `%LOCALAPPDATA%\Kura\models`) embeds each processed link on the PC. Until the
+  model is loaded, search uses words only.
+- **One tag vocabulary.** Tags are always Spanish slugs. New tags close to an
+  existing one are merged locally (no tokens); doubtful pairs become
+  suggestions: `GET /api/tags/suggestions`, `POST /api/tags/merge {from, to}`,
+  `POST /api/tags/dismiss {tag, candidate}`.
+- **Ask the library.** `POST /api/ask {question, space?, tags?}` searches on
+  the PC first (0 tokens), sends the summaries of the best 6 links to the model,
+  and the full text of at most two only when the model asks for it. The answer
+  cites its links. Nothing found means no model call.
+- **Token use.** Every summary and question logs its tokens;
+  `GET /api/usage` returns the totals.
+
+These routes answer only the desktop app on this PC (loopback).
+
 ## Network safety
 
 Links arrive from the share sheet, so the worker treats them as untrusted.
