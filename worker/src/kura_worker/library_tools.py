@@ -36,11 +36,12 @@ class LibraryTools:
     def search(
         self, query: str, space: str | None = None, limit: int = SEARCH_LIMIT
     ) -> list[dict[str, Any]]:
-        if not query.strip():
-            raise ToolError("query is empty")
         space_id = self._space_filter(space)
         limit = min(max(int(limit), 1), 20)
-        if self._vectors is not None:
+        if not query.strip():
+            # No words: the newest links, of one space when given.
+            found = self._store.list_items(None, limit, space_id)
+        elif self._vectors is not None:
             found = self._vectors.search(query, limit, space_id)
         else:
             found = self._store.list_items(query, limit, space_id)

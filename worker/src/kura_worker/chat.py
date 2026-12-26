@@ -38,7 +38,8 @@ You are Kura's assistant. Kura is a person's private library of saved links
 (videos, posts, articles), organized in spaces; links in no space are in the
 Inbox. Use the tools to search the library, read links and organize them.
 
-- Reply in the language of the person, briefly, as plain text.
+- Reply in the language of the person, briefly, as plain text: no Markdown,
+  no asterisks or headings.
 - Search before answering about the library; never invent links.
 - When you mention links, give their titles.
 - To fill a space, search for the matching links first, then add them.
@@ -89,7 +90,8 @@ def build_tools(lib: LibraryTools) -> list:
     return [
         tool(
             "search_library",
-            "Find saved links by words or meaning. Optional `space`: a space name, its id, or 'inbox'.",
+            "Find saved links by words or meaning; an empty query lists the newest. "
+            "Optional `space`: a space name, its id, or 'inbox'.",
             schema(["query"], query=string, space=string, limit={"type": "integer"}),
         )(wrap(lambda a: lib.search(a["query"], a.get("space"), a.get("limit", 8)))),
         tool(

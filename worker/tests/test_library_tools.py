@@ -109,3 +109,14 @@ def test_bad_input_is_a_tool_error(store, lib, call):
 
     with pytest.raises(ToolError):
         call(lib)
+
+
+def test_an_empty_query_lists_the_newest_links_of_a_space(store):
+    lib = LibraryTools(store, None)
+    space = lib.create_space("Herramientas")
+    link = processed(store, "https://a.dev/tool", "Una herramienta")
+    lib.add_to_space([link], "Herramientas")
+
+    found = lib.search("", space=space["id"])
+
+    assert [f["id"] for f in found] == [link]
