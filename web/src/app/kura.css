@@ -515,6 +515,7 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
 }
 .k-confirm p { font-size: 15px; line-height: 1.45; color: var(--text); }
 .k-confirm-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.k-confirm-actions .k-btn.ghost { background: var(--card-2); }
 .k-btn.danger-solid { background: #e5484d; color: #fff; }
 .k-btn.danger-solid:hover { background: #f25f63; }
 @media (max-width: 767px), (hover: none) and (max-height: 600px) {
