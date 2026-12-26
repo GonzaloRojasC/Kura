@@ -1,0 +1,189 @@
+from pathlib import Path
+
+import pytest
+
+from kura_worker.errors import SourceUnavailableError
+from kura_worker.extract.video import (
+    MAX_SECONDS,
+    TooLongError,
+    Transcript,
+    VideoInfo,
+    extract_video_post,
+)
+
+from .fakes import FakeFetcher, html_page
+
+REEL = "https://www.facebook.com/reel/123"
+
+
+class FakeDownloader:
+    """Writes a fake audio file into the folder it is given, like yt-dlp."""
+
+    def __init__(self, info: VideoInfo | None = None, error: Exception | None = None):
+        self.info = info
+        self.error = error
+        self.folders: list[Path] = []
+
+    def download(self, url: str, folder: Path) -> VideoInfo:
+        self.folders.append(folder)
+        if self.error:
+            raise self.error
+        audio = folder / "123.m4a"
+        audio.write_bytes(b"audio")
+        return VideoInfo(audio=audio, **self.info)
+
+
+class FakeTranscriber:
+    def __init__(self, text: str = "hola a todos", error: Exception | None = None):
+        self.text = text
+        self.error = error
+        self.paths: list[Path] = []
+
+    def transcribe(self, audio: Path) -> Transcript:
+        self.paths.append(audio)
+        assert audio.exists()
+        if self.error:
+            raise self.error
+        return Transcript(text=self.text, language="es", engine="local")
+
+
+INFO = {
+    "title": "Deja de Ver Tutoriales. Empieza a Construir Agentes de IA.",
+    "author": "Skool",
+    "description": "Para founders y pymes.",
+    "thumbnail": "https://scontent.example/cover.jpg",
+    "duration": 45.0,
+}
+
+
+def test_a_video_post_gets_its_real_title_and_what_is_said_in_it():
+    downloader, transcriber = FakeDownloader(INFO), FakeTranscriber()
+
+    result = extract_video_post(REEL, FakeFetcher({}), downloader, transcriber)
+
+    assert result.title == INFO["title"]
+    assert result.author == "Skool"
+    assert result.thumbnail_url == INFO["thumbnail"]
+    assert result.language == "es"
+    assert "Para founders y pymes." in result.content_md
+    assert "hola a todos" in result.content_md
+    assert result.metadata["transcript"] == "local"
+    assert result.metadata["duration"] == 45.0
+
+
+def test_the_audio_is_deleted_after_transcribing():
+    downloader, transcriber = FakeDownloader(INFO), FakeTranscriber()
+
+    extract_video_post(REEL, FakeFetcher({}), downloader, transcriber)
+
+    [folder] = downloader.folders
+    assert transcriber.paths == [folder / "123.m4a"]
+    assert not folder.exists()
+
+
+def test_the_audio_is_deleted_when_transcribing_fails():
+    downloader = FakeDownloader(INFO)
+    transcriber = FakeTranscriber(error=RuntimeError("model crashed"))
+
+    result = extract_video_post(REEL, FakeFetcher({}), downloader, transcriber)
+
+    assert not downloader.folders[0].exists()
+    # A failed transcription keeps the post text; the job does not fail.
+    assert result.content_md == "Para founders y pymes."
+    assert result.metadata["transcript"] == "failed"
+
+
+def test_a_post_that_cannot_be_downloaded_keeps_its_preview_tags():
+    downloader = FakeDownloader(error=RuntimeError("login required"))
+    fetcher = FakeFetcher({REEL: html_page(REEL, "social_post.html")})
+
+    result = extract_video_post(REEL, fetcher, downloader, FakeTranscriber())
+
+    assert result.metadata["site_name"] == "Instagram"
+    assert result.metadata["transcript"] == "none"
+    assert not downloader.folders[0].exists()
+
+
+def test_a_long_video_is_not_transcribed_but_keeps_its_details():
+    downloader = FakeDownloader(error=TooLongError(INFO, MAX_SECONDS + 1))
+    transcriber = FakeTranscriber()
+
+    result = extract_video_post(REEL, FakeFetcher({}), downloader, transcriber)
+
+    assert result.title == INFO["title"]
+    assert result.content_md == "Para founders y pymes."
+    assert result.metadata["transcript"] == "too_long"
+    assert transcriber.paths == []
+
+
+def test_an_unavailable_post_that_cannot_be_read_either_stays_unavailable():
+    downloader = FakeDownloader(error=RuntimeError("removed"))
+
+    class Gone(FakeFetcher):
+        def get(self, url, accept=""):
+            raise SourceUnavailableError("gone")
+
+    with pytest.raises(SourceUnavailableError):
+        extract_video_post(REEL, Gone({}), downloader, FakeTranscriber())
+
+
+class FakeYdl:
+    def __init__(self, info):
+        self.info = info
+        self.downloaded = False
+
+    def __call__(self, options):
+        self.options = options
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def extract_info(self, url, download):
+        assert download is False
+        return self.info
+
+    def process_ie_result(self, info, download):
+        self.downloaded = True
+        folder = Path(self.options["outtmpl"]).parent
+        (folder / "123.m4a").write_bytes(b"audio")
+        return info
+
+
+def test_yt_dlp_downloads_the_audio_with_the_post_details(tmp_path):
+    from kura_worker.extract.video import YtDlpDownloader
+
+    ydl = FakeYdl(
+        {
+            "title": "Un reel",
+            "uploader": "Ana",
+            "description": " texto ",
+            "duration": 30,
+        }
+    )
+
+    info = YtDlpDownloader(ydl).download(REEL, tmp_path)
+
+    assert info.audio == tmp_path / "123.m4a"
+    assert (info.title, info.author, info.description, info.duration) == (
+        "Un reel",
+        "Ana",
+        "texto",
+        30,
+    )
+    assert ydl.options["noplaylist"] is True
+
+
+def test_yt_dlp_refuses_long_videos_before_downloading(tmp_path):
+    from kura_worker.extract.video import YtDlpDownloader
+
+    ydl = FakeYdl({"title": "Una charla", "duration": MAX_SECONDS + 60})
+
+    with pytest.raises(TooLongError) as caught:
+        YtDlpDownloader(ydl).download(REEL, tmp_path)
+
+    assert caught.value.details["title"] == "Una charla"
+    assert ydl.downloaded is False

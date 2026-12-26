@@ -49,3 +49,20 @@ def test_other_youtube_pages_and_every_other_source_are_read_as_web_pages():
     assert extract(job("article", article)).author == "Lucía Fernández"
     # The canonical URL is fetched, without tracking parameters.
     assert fetcher.requested == [channel, article]
+
+
+def test_video_sources_are_transcribed_when_a_downloader_is_set():
+    from .test_video_extractor import INFO, FakeDownloader, FakeTranscriber
+
+    reel = "https://www.instagram.com/reel/abc/"
+    article = "https://blog.example.com/enlaces"
+    fetcher = FakeFetcher({article: html_page(article, "article.html")})
+    downloader = FakeDownloader(INFO)
+    extract = ContentExtractor(
+        fetcher, FakeTranscripts(), downloader, FakeTranscriber()
+    )
+
+    assert extract(job("instagram", reel)).metadata["transcript"] == "local"
+    # Articles never go through yt-dlp.
+    assert extract(job("article", article)).author == "Lucía Fernández"
+    assert len(downloader.folders) == 1

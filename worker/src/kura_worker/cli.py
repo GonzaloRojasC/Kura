@@ -243,6 +243,7 @@ def _build_agent(settings: Settings, store: Store, vectors):
 def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags=None):
     from .extract.fetch import SafeFetcher
     from .extract.router import ContentExtractor
+    from .extract.video import YtDlpDownloader
     from .extract.youtube import youtube_transcripts
     from .pipeline import Pipeline
     from .queue import JobQueue
@@ -254,6 +255,7 @@ def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags
         OpenAICompatibleSynthesizer,
     )
     from .thumb_backfill import ThumbnailBackfill
+    from .transcribe import LocalWhisper
     from .worker import Worker
 
     fetcher = SafeFetcher()
@@ -270,7 +272,12 @@ def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags
         log.info("Summaries try %s first, then Claude", settings.llm_model)
     writers.append(AgentSdkSynthesizer())
     handler = Pipeline(
-        ContentExtractor(fetcher, youtube_transcripts()),
+        ContentExtractor(
+            fetcher,
+            youtube_transcripts(),
+            YtDlpDownloader(),
+            LocalWhisper(settings.data_dir / "models" / "whisper"),
+        ),
         FallbackSynthesizer(writers),
         thumbs=thumbs,
         fetcher=fetcher,

@@ -1,0 +1,158 @@
+"""Video posts (Reels, TikTok, LinkedIn, X...): what is said in them.
+
+The audio is downloaded with yt-dlp into a throwaway folder, transcribed on
+this computer, and deleted right after, whatever happens.
+"""
+
+import logging
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from ..errors import PermanentJobError
+from . import Extraction
+from .fetch import Fetcher
+from .web import MAX_CONTENT_CHARS, extract_web_page
+
+log = logging.getLogger(__name__)
+
+# Longer videos keep their details but are not transcribed.
+MAX_SECONDS = 30 * 60
+
+
+@dataclass(frozen=True)
+class VideoInfo:
+    audio: Path
+    title: str | None = None
+    author: str | None = None
+    description: str | None = None
+    thumbnail: str | None = None
+    duration: float | None = None
+
+
+@dataclass(frozen=True)
+class Transcript:
+    text: str
+    language: str | None
+    # Which transcriber wrote it: "groq" or "local".
+    engine: str
+
+
+class TooLongError(Exception):
+    """The video is longer than MAX_SECONDS; carries its details without audio."""
+
+    def __init__(self, details: dict[str, Any], seconds: float) -> None:
+        super().__init__(f"video is {seconds:.0f} s long")
+        self.details = details
+        self.seconds = seconds
+
+
+class AudioDownloader(Protocol):
+    def download(self, url: str, folder: Path) -> VideoInfo: ...
+
+
+class Transcriber(Protocol):
+    def transcribe(self, audio: Path) -> Transcript: ...
+
+
+def extract_video_post(
+    url: str,
+    fetcher: Fetcher,
+    downloader: AudioDownloader,
+    transcriber: Transcriber,
+    *,
+    max_chars: int = MAX_CONTENT_CHARS,
+) -> Extraction:
+    with tempfile.TemporaryDirectory(prefix="kura-audio-") as folder:
+        try:
+            info = downloader.download(url, Path(folder))
+        except TooLongError as error:
+            return _build(
+                VideoInfo(audio=Path(), **error.details), None, "too_long", max_chars
+            )
+        except PermanentJobError:
+            raise
+        except Exception as error:  # noqa: BLE001 - any yt-dlp failure means "not a readable video"
+            log.info("No video in %s (%s); reading its preview tags", url, error)
+            page = extract_web_page(url, fetcher, max_chars=max_chars)
+            return Extraction(
+                title=page.title,
+                author=page.author,
+                published_at=page.published_at,
+                thumbnail_url=page.thumbnail_url,
+                content_md=page.content_md,
+                language=page.language,
+                metadata={**page.metadata, "transcript": "none"},
+            )
+        try:
+            transcript = transcriber.transcribe(info.audio)
+        except Exception:
+            log.exception("Could not transcribe %s", url)
+            return _build(info, None, "failed", max_chars)
+        return _build(info, transcript, transcript.engine, max_chars)
+
+
+def _build(
+    info: VideoInfo, transcript: Transcript | None, kind: str, max_chars: int
+) -> Extraction:
+    text = transcript.text.strip() if transcript else ""
+    if info.description and text:
+        content = f"{info.description}\n\n## Transcripción\n\n{text}"
+    else:
+        content = info.description or text or None
+    metadata: dict[str, Any] = {"transcript": kind}
+    if info.duration:
+        metadata["duration"] = info.duration
+    if content and len(content) > max_chars:
+        content = content[:max_chars]
+        metadata["truncated"] = True
+    return Extraction(
+        title=info.title,
+        author=info.author,
+        thumbnail_url=info.thumbnail,
+        content_md=content,
+        language=transcript.language if transcript else None,
+        metadata=metadata,
+    )
+
+
+class YtDlpDownloader:
+    """Downloads only the audio stream; no ffmpeg needed for the formats chosen."""
+
+    def __init__(self, ydl_factory=None, max_seconds: float = MAX_SECONDS) -> None:
+        if ydl_factory is None:
+            import yt_dlp
+
+            ydl_factory = yt_dlp.YoutubeDL
+        self._ydl = ydl_factory
+        self._max = max_seconds
+
+    def download(self, url: str, folder: Path) -> VideoInfo:
+        options = {
+            # Audio-only streams first; a whole small video when there is none.
+            "format": "bestaudio[acodec!=none]/best[filesize<200M]/best",
+            "outtmpl": str(folder / "%(id)s.%(ext)s"),
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "max_filesize": 200 * 1024 * 1024,
+            "socket_timeout": 30,
+        }
+        with self._ydl(options) as ydl:
+            info = ydl.extract_info(url, download=False)
+            details = {
+                "title": info.get("title") or None,
+                "author": info.get("uploader") or info.get("channel") or None,
+                "description": (info.get("description") or "").strip() or None,
+                "thumbnail": info.get("thumbnail") or None,
+                "duration": info.get("duration"),
+            }
+            if (details["duration"] or 0) > self._max:
+                raise TooLongError(details, details["duration"])
+            info = ydl.process_ie_result(info, download=True)
+        files = [f for f in folder.iterdir() if f.is_file()]
+        if not files:
+            raise RuntimeError("yt-dlp saved no file")
+        return VideoInfo(audio=max(files, key=lambda f: f.stat().st_size), **details)
