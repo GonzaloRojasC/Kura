@@ -375,12 +375,29 @@ describe("HttpBackend chat", () => {
     const { backend, call } = setup(reply(200, answer));
     const messages = [{ role: "user" as const, content: "creá Datos" }];
 
-    const result = await backend.chat(messages);
+    const result = await backend.chat(messages, "c1");
 
     expect(call().url).toBe("http://pc:8765/api/chat");
     expect(call().init.method).toBe("POST");
-    expect(JSON.parse(String(call().init.body))).toEqual({ messages });
+    expect(JSON.parse(String(call().init.body))).toEqual({ messages, chat_id: "c1", tz_offset: new Date().getTimezoneOffset() });
     expect(result).toEqual(answer);
+  });
+
+  it("lists, reads and deletes saved chats", async () => {
+    const summary = { id: "c1", title: "Hola", created_at: "x", updated_at: "x", messages: 2 };
+    const listed = setup(reply(200, { chats: [summary] }));
+    expect(await listed.backend.listChats()).toEqual([summary]);
+    expect(listed.call().url).toBe("http://pc:8765/api/chats");
+
+    const history = { chat: { id: "c1", title: "Hola", created_at: "x", updated_at: "x" }, messages: [] };
+    const read = setup(reply(200, history));
+    expect(await read.backend.getChat("c1")).toEqual(history);
+    expect(read.call().url).toBe("http://pc:8765/api/chats/c1");
+
+    const removed = setup(reply(204));
+    await removed.backend.deleteChat("c1");
+    expect(removed.call().init.method).toBe("DELETE");
+    expect(removed.call().url).toBe("http://pc:8765/api/chats/c1");
   });
 });
 

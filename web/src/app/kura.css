@@ -497,3 +497,12 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
 @media (max-width: 767px) { .k-dock { display: none; } }
 .k-picker { position: relative; }
 .k-picker select { position: absolute; inset: 0; opacity: 0; width: 100%; font-size: 16px; }
+.k-chats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.k-chats li { display: flex; align-items: center; gap: 4px; border-radius: 12px; }
+.k-chats li:hover, .k-chats li[aria-current] { background: rgba(255, 255, 255, 0.05); }
+.k-chats-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 9px 10px; text-align: left; }
+.k-chats-open span { font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-chats-open small { font-size: 12px; color: var(--muted); }
+.k-chats .k-icon-btn { opacity: 0; }
+.k-chats li:hover .k-icon-btn, .k-chats .k-icon-btn:focus-visible { opacity: 1; }
+.k-icon-btn[aria-pressed="true"] { background: rgba(255, 255, 255, 0.08); color: var(--text); }

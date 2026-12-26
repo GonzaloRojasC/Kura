@@ -105,6 +105,22 @@ export interface ChatReply {
   incomplete: boolean;
   /** The links the answer relied on. Missing from older PCs. */
   sources?: ChatSource[];
+  /** The saved chat this turn went into; null when none was given. */
+  chat_id?: string | null;
+}
+
+/** A chat kept on the PC, as the history lists it. */
+export interface ChatSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  messages: number;
+}
+
+export interface ChatHistory {
+  chat: Omit<ChatSummary, "messages">;
+  messages: (ChatMessage & { actions: ChatAction[]; sources: ChatSource[]; created_at: string })[];
 }
 
 /** A possible duplicate tag the PC found; the owner decides. */

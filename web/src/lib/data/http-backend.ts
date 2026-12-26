@@ -15,7 +15,9 @@ import type {
   VaultImport,
   AskAnswer,
   ChatMessage,
+  ChatHistory,
   ChatReply,
+  ChatSummary,
   TagSuggestion,
   TokenUsage,
 } from "./types";
@@ -147,8 +149,22 @@ export class HttpBackend implements KuraBackend {
   }
 
   /** One turn of the library chat; its model may search and organize spaces. */
-  chat(messages: ChatMessage[]): Promise<ChatReply> {
-    return this.request<ChatReply>("POST", "/api/chat", { messages });
+  chat(messages: ChatMessage[], chatId: string | null = null): Promise<ChatReply> {
+    // The PC keeps the conversation under `chatId`, and answers in the owner's local time.
+    const body = { messages, ...(chatId ? { chat_id: chatId } : {}), tz_offset: new Date().getTimezoneOffset() };
+    return this.request<ChatReply>("POST", "/api/chat", body);
+  }
+
+  async listChats(): Promise<ChatSummary[]> {
+    return (await this.request<{ chats: ChatSummary[] }>("GET", "/api/chats")).chats;
+  }
+
+  getChat(id: string): Promise<ChatHistory> {
+    return this.request<ChatHistory>("GET", `/api/chats/${encodeURIComponent(id)}`);
+  }
+
+  async deleteChat(id: string): Promise<void> {
+    await this.request<void>("DELETE", `/api/chats/${encodeURIComponent(id)}`);
   }
 
   async tagSuggestions(): Promise<TagSuggestion[]> {

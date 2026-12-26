@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
-import { describeError, type ChatAction, type ChatMessage, type ChatSource, type HttpBackend } from "@/lib/data";
+import { describeError, type ChatAction, type ChatMessage, type ChatSource, type ChatSummary, type HttpBackend } from "@/lib/data";
 import { ES } from "@/lib/i18n/es";
 import { describeAction, historyForRequest } from "@/lib/ui/chat";
+import { relativeTime } from "@/lib/ui/time";
 
 import { Icon, SourceIcon } from "./ui/icons";
 import { gsap, prefersReducedMotion, useGSAP } from "./ui/motion";
@@ -33,6 +34,9 @@ export function ChatDock({ backend, open, onClose, onChanged, onOpenLink }: Chat
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<number | null>(null);
+  // The PC keeps each conversation under its id; null until the first message.
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [chats, setChats] = useState<ChatSummary[] | null>(null);
   const dock = useRef<HTMLElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -77,13 +81,15 @@ export function ChatDock({ backend, open, onClose, onChanged, onOpenLink }: Chat
     const trimmed = text.trim();
     if (!trimmed || busy) return;
     const next: Turn[] = [...turns, { role: "user", content: trimmed }];
+    const id = chatId ?? crypto.randomUUID();
+    setChatId(id);
     setTurns(next);
     setDraft("");
     setBusy(true);
     setError(null);
     try {
       const history = historyForRequest(next.map(({ role, content }) => ({ role, content })));
-      const reply = await backend.chat(history);
+      const reply = await backend.chat(history, id);
       const tokens = (reply.tokens.input ?? 0) + (reply.tokens.output ?? 0);
       const content = reply.incomplete ? ES.ask.incomplete : reply.reply;
       setTurns([...next, { role: "assistant", content, actions: reply.actions, sources: reply.sources ?? [], tokens }]);
@@ -106,6 +112,42 @@ export function ChatDock({ backend, open, onClose, onChanged, onOpenLink }: Chat
     }
     if (event.key === "Escape") onClose();
   };
+  const newChat = () => {
+    setTurns([]);
+    setChatId(null);
+    setChats(null);
+    setError(null);
+  };
+  const showHistory = async () => {
+    if (chats) return setChats(null);
+    try {
+      setChats(await backend.listChats());
+    } catch (reason) {
+      setError(describeError(reason));
+    }
+  };
+  const openChat = async (id: string) => {
+    try {
+      const saved = await backend.getChat(id);
+      setTurns(saved.messages.map(({ role, content, actions, sources }) => ({ role, content, actions, sources })));
+      setChatId(id);
+      setChats(null);
+      setError(null);
+    } catch (reason) {
+      setError(describeError(reason));
+    }
+  };
+  const removeChat = async (chat: ChatSummary) => {
+    if (!window.confirm(ES.ask.confirmDelete(chat.title))) return;
+    try {
+      await backend.deleteChat(chat.id);
+      setChats((list) => list?.filter((other) => other.id !== chat.id) ?? null);
+      if (chat.id === chatId) newChat();
+    } catch (reason) {
+      setError(describeError(reason));
+    }
+  };
+
   const copy = (index: number, text: string) => {
     void navigator.clipboard?.writeText(text).then(() => {
       setCopied(index);
@@ -118,8 +160,20 @@ export function ChatDock({ backend, open, onClose, onChanged, onOpenLink }: Chat
       <div className="k-dock-inner" style={{ width: WIDTH }}>
         <header className="k-dock-head">
           <span className="k-dock-title">{ES.ask.title}</span>
-          {turns.length > 0 && !busy && (
-            <button type="button" className="k-icon-btn" onClick={() => setTurns([])} title={ES.ask.newChat} aria-label={ES.ask.newChat}>
+          {!busy && (
+            <button
+              type="button"
+              className="k-icon-btn"
+              aria-pressed={chats !== null}
+              onClick={() => void showHistory()}
+              title={ES.ask.history}
+              aria-label={ES.ask.history}
+            >
+              <Icon name="history" />
+            </button>
+          )}
+          {(turns.length > 0 || chats) && !busy && (
+            <button type="button" className="k-icon-btn" onClick={newChat} title={ES.ask.newChat} aria-label={ES.ask.newChat}>
               <Icon name="plus" />
             </button>
           )}
@@ -129,7 +183,25 @@ export function ChatDock({ backend, open, onClose, onChanged, onOpenLink }: Chat
         </header>
 
         <div ref={log} className="k-dock-log" aria-live="polite">
-          {turns.length === 0 ? (
+          {chats ? (
+            chats.length === 0 ? (
+              <p className="k-dock-empty">{ES.ask.noHistory}</p>
+            ) : (
+              <ul className="k-chats">
+                {chats.map((chat) => (
+                  <li key={chat.id} aria-current={chat.id === chatId ? "true" : undefined}>
+                    <button type="button" className="k-chats-open" onClick={() => void openChat(chat.id)}>
+                      <span>{chat.title}</span>
+                      <small>{relativeTime(chat.updated_at, new Date())}</small>
+                    </button>
+                    <button type="button" className="k-icon-btn" onClick={() => void removeChat(chat)} title={ES.ask.deleteChat} aria-label={ES.ask.deleteChat}>
+                      <Icon name="trash" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : turns.length === 0 ? (
             <div className="k-dock-empty">
               <p>{ES.ask.hint}</p>
               <div className="k-dock-suggest">
