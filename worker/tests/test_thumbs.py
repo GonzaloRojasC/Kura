@@ -182,3 +182,159 @@ def test_only_common_web_image_formats_are_decoded(tmp_path):
     else:
         raise AssertionError("a TIFF file should be refused")
     assert not thumbs.path("item-1").exists()
+
+
+def barred(width=480, height=360, picture=(480, 270), fmt="JPEG") -> bytes:
+    """A 4:3 frame with black bars above and below a picture (YouTube's hqdefault)."""
+    canvas = Image.new("RGB", (width, height), (0, 0, 0))
+    canvas.paste(
+        Image.new("RGB", picture, (200, 60, 30)),
+        ((width - picture[0]) // 2, (height - picture[1]) // 2),
+    )
+    buffer = io.BytesIO()
+    canvas.save(buffer, fmt)
+    return buffer.getvalue()
+
+
+def test_black_bars_around_the_picture_are_cut(tmp_path):
+    thumbs = ThumbnailStore(tmp_path / "thumbs")
+
+    thumbs.save("item-1", barred())
+    thumbs.save("item-2", barred(360, 480, picture=(200, 480)))
+
+    assert Image.open(thumbs.path("item-1")).size == (480, 270)
+    assert Image.open(thumbs.path("item-2")).size == (200, 480)
+
+
+def test_a_dark_picture_is_not_cut_away(tmp_path):
+    thumbs = ThumbnailStore(tmp_path / "thumbs")
+    buffer = io.BytesIO()
+    Image.new("RGB", (400, 300), (0, 0, 0)).save(buffer, "PNG")
+
+    thumbs.save("item-1", buffer.getvalue())
+
+    assert Image.open(thumbs.path("item-1")).size == (400, 300)
+
+
+def test_the_ratio_of_the_kept_image_is_known(tmp_path):
+    thumbs = ThumbnailStore(tmp_path / "thumbs")
+    thumbs.save("item-1", barred())
+
+    assert thumbs.ratio("item-1") == 1.778
+    assert thumbs.ratio("missing") is None
+
+
+def test_the_pipeline_records_the_image_ratio(tmp_path):
+    thumbs = ThumbnailStore(tmp_path / "thumbs")
+    fetcher = ImageFetcher({IMAGE_URL: ("image/jpeg", image_bytes(300, 600))})
+    pipeline = Pipeline(
+        lambda job: Extraction(thumbnail_url=IMAGE_URL),
+        NoSynthesis(),
+        thumbs=thumbs,
+        fetcher=fetcher,
+    )
+
+    assert pipeline(claimed()).metadata["thumb_ratio"] == 0.5
+
+
+def test_youtube_uses_the_large_frame_when_there_is_one(tmp_path):
+    thumbs = ThumbnailStore(tmp_path / "thumbs")
+    hq = "https://i.ytimg.com/vi/abc/hqdefault.jpg"
+    big = "https://i.ytimg.com/vi/abc/maxresdefault.jpg"
+    fetcher = ImageFetcher(
+        {big: ("image/jpeg", image_bytes(1280, 720)), hq: ("image/jpeg", barred())}
+    )
+    pipeline = Pipeline(
+        lambda job: Extraction(thumbnail_url=hq),
+        NoSynthesis(),
+        thumbs=thumbs,
+        fetcher=fetcher,
+    )
+
+    pipeline(claimed())
+
+    assert fetcher.seen[0][0] == big
+    assert Image.open(thumbs.path("item-1")).size == (640, 360)
+
+
+def test_youtube_falls_back_when_the_large_frame_is_missing(tmp_path):
+    thumbs = ThumbnailStore(tmp_path / "thumbs")
+    hq = "https://i.ytimg.com/vi/abc/hqdefault.jpg"
+    big = "https://i.ytimg.com/vi/abc/maxresdefault.jpg"
+    # YouTube answers a missing frame with a tiny gray placeholder.
+    fetcher = ImageFetcher(
+        {big: ("image/jpeg", image_bytes(120, 90)), hq: ("image/jpeg", barred())}
+    )
+    pipeline = Pipeline(
+        lambda job: Extraction(thumbnail_url=hq),
+        NoSynthesis(),
+        thumbs=thumbs,
+        fetcher=fetcher,
+    )
+
+    pipeline(claimed())
+
+    assert Image.open(thumbs.path("item-1")).size == (480, 270)
+
+
+class FakeCamera:
+    def __init__(self, data=None):
+        self.data = data
+        self.shots = []
+
+    def capture(self, url):
+        self.shots.append(url)
+        return self.data
+
+
+def test_a_page_without_an_image_gets_a_screenshot(tmp_path):
+    thumbs = ThumbnailStore(tmp_path / "thumbs")
+    camera = FakeCamera(image_bytes(1280, 800, "PNG"))
+    pipeline = Pipeline(
+        lambda job: Extraction(),
+        NoSynthesis(),
+        thumbs=thumbs,
+        fetcher=ImageFetcher({}),
+        camera=camera,
+    )
+
+    result = pipeline(claimed())
+
+    assert camera.shots == ["https://example.com/a"]
+    assert result.metadata["thumb"] == thumbs.version("item-1")
+    assert result.metadata["thumb_shot"] is True
+
+
+def test_social_posts_are_never_screenshotted(tmp_path):
+    camera = FakeCamera(image_bytes())
+    pipeline = Pipeline(
+        lambda job: Extraction(),
+        NoSynthesis(),
+        thumbs=ThumbnailStore(tmp_path),
+        fetcher=ImageFetcher({}),
+        camera=camera,
+    )
+    job = ClaimedJob(
+        1,
+        "item-1",
+        "https://www.facebook.com/p/1",
+        "https://www.facebook.com/p/1",
+        "facebook",
+        1,
+        None,
+    )
+
+    assert "thumb" not in pipeline(job).metadata
+    assert camera.shots == []
+
+
+def test_a_failed_screenshot_only_means_no_image(tmp_path):
+    pipeline = Pipeline(
+        lambda job: Extraction(),
+        NoSynthesis(),
+        thumbs=ThumbnailStore(tmp_path),
+        fetcher=ImageFetcher({}),
+        camera=FakeCamera(None),
+    )
+
+    assert "thumb" not in pipeline(claimed()).metadata

@@ -46,6 +46,7 @@ class ThumbnailStore:
         with Image.open(io.BytesIO(data), formats=_available(FORMATS)) as image:
             image.load()
             image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
+            image = _without_bars(image)
             image.thumbnail(MAX_SIZE)
             buffer = io.BytesIO()
             image.save(buffer, "WEBP", quality=QUALITY, method=4)
@@ -71,6 +72,15 @@ class ThumbnailStore:
         os.replace(partial, target)
         return True
 
+    def ratio(self, item_id: str) -> float | None:
+        """Width over height of the kept image, so tiles can take its shape."""
+        try:
+            target = self.path(item_id)
+            with Image.open(target, formats=("WEBP",)) as image:
+                return round(image.width / image.height, 3)
+        except (OSError, ValueError):
+            return None
+
     def version(self, item_id: str) -> str | None:
         target = self.path(item_id)
         return _version(target.read_bytes()) if target.exists() else None
@@ -87,6 +97,54 @@ class ThumbnailStore:
                 file.unlink(missing_ok=True)
                 removed += 1
         return removed
+
+
+# A row or column is part of a bar when it is this dark and this even.
+BAR_LEVEL = 24
+BAR_SPREAD = 10
+# Never cut more than this share of a side: a dark picture is not a bar.
+MAX_BAR = 0.3
+
+
+def _without_bars(image: Image.Image) -> Image.Image:
+    """Cuts uniform black bars (letterbox or pillarbox) around the picture."""
+    gray = image.convert("L")
+    width, height = gray.size
+    pixels = gray.load()
+
+    def is_bar(points) -> bool:
+        values = [pixels[x, y] for x, y in points]
+        return max(values) <= BAR_LEVEL and max(values) - min(values) <= BAR_SPREAD
+
+    step_x = max(1, width // 64)
+    step_y = max(1, height // 64)
+
+    def row(y):
+        return [(x, y) for x in range(0, width, step_x)]
+
+    def col(x):
+        return [(x, y) for y in range(0, height, step_y)]
+
+    top = 0
+    while top < height * MAX_BAR and is_bar(row(top)):
+        top += 1
+    bottom = height
+    while height - bottom < height * MAX_BAR and is_bar(row(bottom - 1)):
+        bottom -= 1
+    left = 0
+    while left < width * MAX_BAR and is_bar(col(left)):
+        left += 1
+    right = width
+    while width - right < width * MAX_BAR and is_bar(col(right - 1)):
+        right -= 1
+    # A whole dark image hits the limit on both sides: keep it as it is.
+    if top >= height * MAX_BAR and height - bottom >= height * MAX_BAR:
+        top, bottom = 0, height
+    if left >= width * MAX_BAR and width - right >= width * MAX_BAR:
+        left, right = 0, width
+    if (left, top, right, bottom) == (0, 0, width, height):
+        return image
+    return image.crop((left, top, right, bottom))
 
 
 def _available(formats: tuple[str, ...]) -> tuple[str, ...]:

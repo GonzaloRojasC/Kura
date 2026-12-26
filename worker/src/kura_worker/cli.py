@@ -247,11 +247,13 @@ def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags
     from .pipeline import Pipeline
     from .queue import JobQueue
     from .recheck import SourceChecker
+    from .screenshot import EdgeCamera
     from .synthesis import (
         AgentSdkSynthesizer,
         FallbackSynthesizer,
         OpenAICompatibleSynthesizer,
     )
+    from .thumb_backfill import ThumbnailBackfill
     from .worker import Worker
 
     fetcher = SafeFetcher()
@@ -273,11 +275,14 @@ def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags
         thumbs=thumbs,
         fetcher=fetcher,
         tags=tags,
+        camera=EdgeCamera(),
     )
     checker = SourceChecker(store, fetcher)
+    backfill = ThumbnailBackfill(store, thumbs, handler)
 
     def chores() -> None:
         checker.run_once()
+        backfill.run_once()
         thumbs.prune(store)
 
     worker = Worker(settings, JobQueue(store), handler, idle_task=chores)
