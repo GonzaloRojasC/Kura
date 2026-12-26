@@ -784,7 +784,22 @@ export class LocalBackend implements KuraBackend {
       };
       await this.store.commit(change);
     });
+    const refusedMoves = new Set(space_moves.filter((r) => !r.ok).map((r) => r.id));
+    if (refusedMoves.size > 0) await this.restoreParents(refusedMoves);
     return { replaced, refused: [...refusedSpaces] };
+  }
+
+  /** A move the PC refused: take the PC's parent back, since no pull brings an unchanged space. */
+  private async restoreParents(ids: Set<string>): Promise<void> {
+    try {
+      const { spaces } = await this.pc<{ spaces: Space[] }>("GET", "/api/spaces");
+      const parents = new Map(spaces.map((space) => [space.id, space.parent_id ?? null]));
+      const local = (await this.store.listSpaces()).filter((space) => ids.has(space.id));
+      const restored = local.map((space) => ({ ...space, parent_id: parents.get(space.id) ?? null }));
+      if (restored.length > 0) await this.store.commit({ putSpaces: restored });
+    } catch {
+      // Offline again: the tree still shows every space (cycles show at the top) until the next sync.
+    }
   }
 
   private async requireSettings(): Promise<PcSettings> {

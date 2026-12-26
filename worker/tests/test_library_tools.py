@@ -139,3 +139,22 @@ def test_spaces_can_be_made_inside_others_and_moved(store):
     with pytest.raises(ToolError):
         lib.move_space("Cocina", "Dulces")  # inside its own subspace
     assert dulces["id"] != cocina["id"]
+
+
+def test_creating_an_existing_space_inside_a_parent_moves_it_there(store):
+    lib = LibraryTools(store, None)
+    lib.create_space("Cocina")
+    lib.create_space("Postres")
+
+    again = lib.create_space("Postres", parent="Cocina")
+
+    listed = {s["name"]: s for s in lib.list_spaces()["spaces"]}
+    assert listed["Postres"]["parent"] == "Cocina"
+    assert again["parent"] == "Cocina"
+    assert lib.actions[-1] == {
+        "type": "space_moved",
+        "space": "Postres",
+        "to": "Cocina",
+    }
+    with pytest.raises(ToolError):
+        lib.create_space("Postres", parent="No existe")

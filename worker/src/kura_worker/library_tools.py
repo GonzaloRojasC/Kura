@@ -88,9 +88,13 @@ class LibraryTools:
 
     def create_space(self, name: str, parent: str | None = None) -> dict[str, Any]:
         name = _name(name)
+        found = self._space(parent) if parent else None  # an unknown parent is an error
         if existing := self._find_space(name):
-            return existing
-        found = self._space(parent) if parent else None
+            if found is None:
+                return existing
+            # Already there: put it inside the parent asked for.
+            moved = self.move_space(existing["id"], found["id"])
+            return {**existing, "parent": moved["parent"]}
         space, _ = self._store.create_space(
             name, parent_id=found["id"] if found else None
         )

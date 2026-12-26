@@ -421,3 +421,23 @@ describe("subspaces offline", () => {
     expect(listed.get(bottom.id)?.parent_id).toBe(top.id);
   });
 });
+
+
+describe("subspaces sync", () => {
+  it("takes the PC's parent back when the PC refuses a move", async () => {
+    const { pc, backend } = await setup();
+    const a = await backend.createSpace("A");
+    const b = await backend.createSpace("B");
+    await backend.sync();
+    await backend.moveSpace(a.id, b.id);
+    pc.errors[a.id] = "cycle";
+    // The PC moved B inside A meanwhile; A itself did not change there, so no pull brings it.
+    pc.pull.spaces = [{ ...space(b.id, "B", 3), parent_id: a.id }];
+
+    await backend.sync();
+
+    const listed = new Map((await backend.listSpaces()).spaces.map((x) => [x.id, x]));
+    expect(listed.get(a.id)?.parent_id).toBeNull();
+    expect(listed.get(b.id)?.parent_id).toBe(a.id);
+  });
+});

@@ -242,13 +242,14 @@ export function Library() {
       act(id, async () => {
         const backend = getBackend();
         const space = await backend.createSpace(name);
-        const current = list.items.find((item) => item.id === id)?.space_ids ?? [];
+        // The stored item, not the list: a search result may not be loaded there.
+        const current = (await backend.getItem(id)).item.space_ids;
         const changes = { items: [await backend.setItemSpaces(id, [...current, space.id])], deleted: [] };
         setList((state) => receiveChanges(state, changes));
         setSearch((state) => state && { ...state, items: applyChangesToResults(state.items, changes) });
         refresh();
       }),
-    [act, refresh, list.items],
+    [act, refresh],
   );
 
   /** A change to the spaces themselves; false when it failed. */

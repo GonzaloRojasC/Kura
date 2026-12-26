@@ -21,8 +21,11 @@ export function byName(a: { name: string }, b: { name: string }): number {
 // Spaces form a tree through `parent_id`. A space whose parent is missing
 // (deleted on another device and not synced yet) counts as top level.
 
-const parentOf = (spaces: readonly Space[], space: Space): string | null =>
-  space.parent_id && spaces.some((other) => other.id === space.parent_id) ? space.parent_id : null;
+/** Its parent, or null when the parent is missing or the space is part of a cycle (shown at the top). */
+const parentOf = (spaces: readonly Space[], space: Space): string | null => {
+  if (!space.parent_id || !spaces.some((other) => other.id === space.parent_id)) return null;
+  return isInside(spaces, space.parent_id, space.id) ? null : space.parent_id;
+};
 
 /** The direct children of `parentId`, or the top level for null, in the given order. */
 export function childrenOf<S extends Space>(spaces: readonly S[], parentId: string | null): S[] {

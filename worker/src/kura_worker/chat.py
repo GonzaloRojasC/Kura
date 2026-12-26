@@ -67,7 +67,7 @@ class ChatReply:
     sources: list[dict[str, Any]] = field(default_factory=list)
 
 
-SOURCES_LINE = re.compile(r"\n?[ \t]*SOURCES:[ \t]*(?P<ids>[^\n]*)\s*$", re.IGNORECASE)
+SOURCES_LINE = re.compile(r"(?:^|\n)SOURCES:[ \t]*(?P<ids>[^\n]*)\s*$")
 
 
 def split_sources(text: str) -> tuple[str, list[str]]:

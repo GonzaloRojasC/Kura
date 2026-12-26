@@ -41,4 +41,11 @@ describe("space tree", () => {
   it("lists the whole tree depth first, with each space's depth", () => {
     expect(flattenTree(tree).map(([x, depth]) => `${x.id}${depth}`)).toEqual(["a0", "b1", "c2", "d0", "x0"]);
   });
+
+  it("shows spaces caught in a cycle at the top level instead of hiding them", () => {
+    const looped = [s("a", "b"), s("b", "a"), s("c", "a")];
+
+    expect(childrenOf(looped, null).map((x) => x.id)).toEqual(["a", "b"]);
+    expect(flattenTree(looped).map(([x]) => x.id)).toEqual(["a", "c", "b"]);
+  });
 });

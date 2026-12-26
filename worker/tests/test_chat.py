@@ -274,3 +274,18 @@ def test_without_a_sources_line_the_titles_it_names_are_the_sources(store):
     )
 
     assert [s["id"] for s in reply.sources] == [second, first]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Resources: Linux, Git",
+        "Revisá estas fuentes: my sources: the blog",
+        "sources: x",
+    ],
+)
+def test_only_an_uppercase_sources_line_of_its_own_is_cut(text):
+    from kura_worker.chat import split_sources
+
+    assert split_sources(text) == (text, [])
+    assert split_sources("Listo.\nSOURCES: a, b") == ("Listo.", ["a", "b"])

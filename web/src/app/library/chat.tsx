@@ -42,15 +42,15 @@ export function ChatDock({ backend, open, onClose, onChanged, onOpenLink }: Chat
       const node = dock.current;
       if (!node) return;
       const duration = prefersReducedMotion() ? 0 : 0.32;
+      // A close still running must not hide the bar after it reopens.
+      gsap.killTweensOf(node);
+      if (open) node.hidden = false;
       gsap.to(node, {
         width: open ? WIDTH : 0,
         marginRight: open ? 0 : -12, // takes back the gap of the closed bar
         opacity: open ? 1 : 0,
         duration,
         ease: "power3.out",
-        onStart: () => {
-          if (open) node.hidden = false;
-        },
         onComplete: () => {
           if (open) input.current?.focus();
           else node.hidden = true;
