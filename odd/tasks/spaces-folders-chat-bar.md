@@ -21,7 +21,7 @@ Objective: nested spaces shown as folders, a chat side bar with sources, a Ctrl+
 | T4 | S1 | inline | done | Folders view (top level in All, children in a space), breadcrumbs, sidebar tree opening the viewed branch, Move select in space actions; checked in the browser against the PC |
 | T5 | S2 | inline | done | ChatDock beside the sidebar (GSAP width, keeps the conversation), suggestions, typing dots, action list, source cards opening the link, copy, Enter to send; sources from a SOURCES line or the titles named; checked live (680 worker, 278 web tests) |
 | T6 | S6 | inline | done | Phone row: Todo, Inbox and one source picker (native select) instead of every space and source pill; spaces sheet shows the tree indented; checked at 375px |
-| T7 | S1–S6 | inline | done (phone install pending) | 684 worker + 281 web tests, lint, build; RDD review-4f9eac7cde30c0f6 approved after 4554b07; desktop reinstalled; APK built in Downloads, waiting for ADB |
+| T7 | S1–S6 | inline | done | 684 worker + 281 web tests, lint, build; RDD review-4f9eac7cde30c0f6 approved after 4554b07; desktop reinstalled; APK installed on the phone |
 
 ## Log
 
