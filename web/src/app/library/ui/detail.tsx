@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type PointerEvent } from "react";
+import { useRef, useState, type FormEvent, type PointerEvent } from "react";
 
 import type { Item, Space } from "@/lib/data";
 import { availability } from "@/lib/data/availability";
@@ -22,10 +22,12 @@ interface DetailProps {
   onSpaces: (id: string, spaceIds: string[]) => void;
   onRetry: (id: string) => void;
   onDelete: (id: string) => void;
+  /** Creates a space and puts this link in it. */
+  onNewSpace: (id: string, name: string) => void;
 }
 
 /** Everything about one link: side panel on desktop, bottom sheet on the phone. */
-export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, onRetry, onDelete }: DetailProps) {
+export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, onRetry, onDelete, onNewSpace }: DetailProps) {
   const gone = availability(item);
   const { src: thumb, onError: thumbFailed } = useThumb(item);
   const ref = useRef<HTMLDivElement>(null);
@@ -68,6 +70,15 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
   const title = item.title || hostOf(item.url) || item.url;
   const toggle = (id: string) =>
     onSpaces(item.id, item.space_ids.includes(id) ? item.space_ids.filter((other) => other !== id) : [...item.space_ids, id]);
+  const [naming, setNaming] = useState(false);
+  const [draft, setDraft] = useState("");
+  const addSpace = (event: FormEvent) => {
+    event.preventDefault();
+    const name = draft.trim();
+    if (name) onNewSpace(item.id, name);
+    setDraft("");
+    setNaming(false);
+  };
   const remove = () => {
     if (window.confirm(ES.detail.confirmDelete(title))) onDelete(item.id);
   };
@@ -126,21 +137,41 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
 
           <section>
             <h5>{ES.detail.spaces}</h5>
-            {spaces.length === 0 ? (
-              <p className="k-foot">{ES.detail.noSpaces}</p>
-            ) : (
-              <div className="k-chips">
-                {spaces.map((space) => {
-                  const on = item.space_ids.includes(space.id);
-                  return (
-                    <button key={space.id} type="button" className="k-chip" aria-pressed={on} disabled={busy} onClick={() => toggle(space.id)}>
-                      {on && <Icon name="check" className="size-[14px]" />}
-                      {space.name}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <div className="k-chips">
+              {spaces.map((space) => {
+                const on = item.space_ids.includes(space.id);
+                return (
+                  <button key={space.id} type="button" className="k-chip" aria-pressed={on} disabled={busy} onClick={() => toggle(space.id)}>
+                    {on && <Icon name="check" className="size-[14px]" />}
+                    {space.name}
+                  </button>
+                );
+              })}
+              {naming ? (
+                <form onSubmit={addSpace} className="k-chip-form">
+                  <input
+                    className="k-chip k-chip-input"
+                    value={draft}
+                    maxLength={60}
+                    autoFocus
+                    placeholder={ES.detail.newSpacePlaceholder}
+                    aria-label={ES.detail.newSpace}
+                    onChange={(event) => setDraft(event.target.value)}
+                    onBlur={() => !draft.trim() && setNaming(false)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.stopPropagation();
+                        setNaming(false);
+                      }
+                    }}
+                  />
+                </form>
+              ) : (
+                <button type="button" className="k-chip k-chip-add" disabled={busy} onClick={() => setNaming(true)} aria-label={ES.detail.newSpace} title={ES.detail.newSpace}>
+                  <Icon name="plus" className="size-[14px]" />
+                </button>
+              )}
+            </div>
           </section>
 
           {item.tags.length > 0 && (

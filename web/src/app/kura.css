@@ -416,3 +416,8 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
 .k-chat-actions li::before { content: "✓ "; color: var(--accent, #ff5500); }
 .k-chat-form { display: flex; gap: 8px; }
 .k-chat-form .k-field { flex: 1; }
+
+/* Detail: "+" chip that becomes a name field */
+.k-chip-add { padding: 7px 10px; color: var(--text); }
+.k-chip-form { display: inline-flex; }
+.k-chip-input { width: 160px; outline: none; border: 1px solid rgba(255, 255, 255, 0.14); color: var(--text); }

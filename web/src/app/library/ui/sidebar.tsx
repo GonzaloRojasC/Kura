@@ -70,10 +70,17 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices, onAsk = 
     };
   }, []);
   useEffect(() => {
+    const wasPinned = pinnedRef.current;
     pinnedRef.current = pinned;
     const side = ref.current;
-    // Unpinning leaves it open while the pointer or the keyboard focus is inside.
-    if (side) toggle(side, pinned || side.matches(":hover") || side.contains(document.activeElement));
+    if (!side) return;
+    if (wasPinned && !pinned) {
+      // Unpinning goes back to the hover bar at once: a button focused inside must not hold it open.
+      if (side.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+      toggle(side, side.matches(":hover"));
+      return;
+    }
+    toggle(side, pinned || side.matches(":hover") || side.contains(document.activeElement));
   }, [pinned]);
 
   const nav = (id: string, label: string, icon: ReactNode, count: number | undefined, strong = false) => (
