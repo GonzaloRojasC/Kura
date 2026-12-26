@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import type { Item } from "@/lib/data";
+import { getBackend, type Item } from "@/lib/data";
 import { packBento } from "@/lib/ui/bento";
 import { tileShape } from "@/lib/ui/tile";
 
@@ -30,7 +30,10 @@ export function Bento({ items, children }: { items: Item[]; children: (item: Ite
 
   const areas = useMemo(() => {
     if (columns === 0) return null;
-    return packBento(items.map(tileShape), columns).map(
+    const backend = getBackend();
+    // Tiles without an image (generated covers) take the extra height; pictures stay whole.
+    const flexible = items.map((item) => !(backend.thumbSrc(item) || item.thumbnail_url));
+    return packBento(items.map(tileShape), columns, flexible).map(
       (p): CSSProperties => ({ gridColumn: `${p.col + 1} / span ${p.colSpan}`, gridRow: `${p.row + 1} / span ${p.rowSpan}` }),
     );
   }, [items, columns]);

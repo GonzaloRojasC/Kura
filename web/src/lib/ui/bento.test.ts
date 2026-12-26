@@ -38,7 +38,10 @@ describe("packBento", () => {
     for (let run = 0; run < 200; run++) {
       const shapes = Array.from({ length: 1 + (next() % 30) }, () => all[next() % 4]);
       const columns = 2 + (next() % 5);
-      expect(filled(grid(packBento(shapes, columns), columns)), JSON.stringify({ shapes, columns })).toBe(true);
+      const places = packBento(shapes, columns);
+      // Columns no tile reaches stay empty on purpose; the rest has no holes.
+      const used = Math.max(...places.map((p) => p.col + p.colSpan));
+      expect(filled(grid(places, columns).map((line) => line.slice(0, used))), JSON.stringify({ shapes, columns })).toBe(true);
     }
   });
 
@@ -54,8 +57,24 @@ describe("packBento", () => {
     expect(places.map((p) => [p.col, p.row])).toEqual([[0, 0], [1, 0], [0, 2], [1, 2]]);
   });
 
-  it("widens the right-edge tiles when there are too few to reach the last columns", () => {
-    expect(grid(packBento(["square", "tall"], 4), 4)).toEqual(["abbb", "abbb", "abbb"]);
+  it("leaves the columns no tile reaches empty instead of stretching a few tiles across them", () => {
+    const places = packBento(["square", "tall"], 4);
+    expect(places.map((p) => p.colSpan)).toEqual([1, 1]);
+  });
+
+  it("grows a tile with an image at most one row, so the picture stays whole", () => {
+    const shapes: TileShape[] = ["tall", "square", "tall", "square", "square"];
+    const places = packBento(shapes, 3, [false, false, false, false, false]);
+    const natural = { wide: 2, tall: 3, square: 2, article: 2 };
+    places.forEach((p, i) => expect(p.rowSpan - natural[shapes[i]]).toBeLessThanOrEqual(1));
+  });
+
+  it("lets tiles without an image take the extra height", () => {
+    // Column 0: tall image (3 rows). Column 1: a square image and a cover below it.
+    const places = packBento(["tall", "square", "square", "square"], 2, [false, false, true, false]);
+    const cover = places[2];
+    expect(cover.rowSpan).toBeGreaterThanOrEqual(2);
+    expect(places[3].rowSpan - 2).toBeLessThanOrEqual(1);
   });
 
   it("keeps columns level instead of stretching one tile down the whole grid", () => {

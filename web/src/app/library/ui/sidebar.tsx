@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { PcStatus, SpaceList } from "@/lib/data";
 import { ES } from "@/lib/i18n/es";
@@ -10,6 +10,12 @@ import { Icon, Mark } from "./icons";
 import { gsap, prefersReducedMotion, useGSAP } from "./motion";
 
 const COLLAPSED = 56;
+const PINNED_KEY = "kura.sidebarPinned";
+
+/** Ctrl+S (Cmd+S on a Mac) pins the sidebar open; again unpins it. */
+export function isPinShortcut(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">): boolean {
+  return (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s";
+}
 const EXPANDED = 216;
 
 interface SidebarProps {
@@ -38,11 +44,36 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices, onAsk = 
     },
     { scope: ref, dependencies: [view, spaces?.spaces.length] },
   );
+  const [pinned, setPinned] = useState(false);
+  const pinnedRef = useRef(false);
   const toggle = (side: HTMLElement, open: boolean) => {
+    if (!open && pinnedRef.current) return;
     const duration = prefersReducedMotion() ? 0 : 0.3;
     gsap.to(side, { width: open ? EXPANDED : COLLAPSED, duration, ease: "power3.out", overwrite: true });
     gsap.to(side.querySelectorAll(".k-fade"), { opacity: open ? 1 : 0, duration: duration * 0.8, delay: open ? duration * 0.3 : 0, overwrite: true });
   };
+  useEffect(() => {
+    // Read after the first paint: the static page always starts collapsed.
+    const first = setTimeout(() => setPinned(window.localStorage.getItem(PINNED_KEY) === "1"), 0);
+    const onKey = (event: KeyboardEvent) => {
+      if (!isPinShortcut(event)) return;
+      event.preventDefault();
+      setPinned((current) => {
+        window.localStorage.setItem(PINNED_KEY, current ? "0" : "1");
+        return !current;
+      });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      clearTimeout(first);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+  useEffect(() => {
+    pinnedRef.current = pinned;
+    const side = ref.current;
+    if (side) toggle(side, pinned || side.matches(":hover"));
+  });
 
   const nav = (id: string, label: string, icon: ReactNode, count: number | undefined, strong = false) => (
     <button
@@ -71,7 +102,7 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices, onAsk = 
   return (
     <aside
       ref={ref}
-      className="k-side k-glass"
+      className={`k-side k-glass${pinned ? " pinned" : ""}`}
       onMouseEnter={(event) => toggle(event.currentTarget, true)}
       onMouseLeave={(event) => toggle(event.currentTarget, false)}
       onFocus={(event) => toggle(event.currentTarget, true)}

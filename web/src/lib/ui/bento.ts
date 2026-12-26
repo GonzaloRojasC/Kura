@@ -1,10 +1,11 @@
 /**
- * Places bento tiles so they cover the whole grid: no holes between tiles and
- * every column ends on the same row. Tiles keep their order and at least their
- * natural size; a tile above a gap grows downward to close it (its image is
- * cropped, never stretched). A wide tile that would leave a gap no tile can
- * close becomes one column wide instead. With too few tiles to reach the last
- * columns, the tiles on the right edge widen to cover them.
+ * Places bento tiles with no holes between them. Tiles keep their order and at
+ * least their natural size; a tile above a gap grows downward to close it. A
+ * wide tile that would leave a gap no tile can close becomes one column wide.
+ * At the bottom, columns are leveled only as far as the pictures allow: a tile
+ * with an image grows at most one row (it is shown whole, over a blurred copy),
+ * a tile without one takes any height. Columns no tile reaches stay empty: a
+ * few tiles are never stretched across the whole width.
  */
 
 import type { TileShape } from "./tile";
@@ -24,19 +25,29 @@ const SIZE: Record<TileShape, { w: number; h: number }> = {
   article: { w: 1, h: 2 },
 };
 
-export function packBento(shapes: TileShape[], columns: number): Placement[] {
+/** How far a tile with an image may grow past its natural height, in rows. */
+const IMAGE_GROWTH = 1;
+
+/** `flexible[i]` is true for tiles without an image (default: all flexible). */
+export function packBento(shapes: TileShape[], columns: number, flexible: boolean[] = []): Placement[] {
   const cols = Math.max(1, Math.floor(columns));
+  const canGrow = (t: number, rows: number) => flexible[t] !== false || rows - SIZE[shapes[t]].h <= IMAGE_GROWTH;
   const narrow = new Set<number>();
   // Each retry narrows one more wide tile, so this ends after at most `shapes.length` runs.
   for (;;) {
-    const { places, stuck } = pack(shapes, cols, narrow);
+    const { places, stuck } = pack(shapes, cols, narrow, canGrow);
     // A repeat would loop forever; it cannot happen (only wide tiles leave gaps), but stay safe.
     if (stuck === null || narrow.has(stuck)) return places;
     narrow.add(stuck);
   }
 }
 
-function pack(shapes: TileShape[], cols: number, narrow: Set<number>): { places: Placement[]; stuck: number | null } {
+function pack(
+  shapes: TileShape[],
+  cols: number,
+  narrow: Set<number>,
+  canGrow: (t: number, rows: number) => boolean,
+): { places: Placement[]; stuck: number | null } {
   const height = Array<number>(cols).fill(0);
   /** The tile that ends at `height[c]` in column c, or -1. */
   const last = Array<number>(cols).fill(-1);
@@ -92,19 +103,14 @@ function pack(shapes: TileShape[], cols: number, narrow: Set<number>): { places:
     }
   }
 
-  // Even out the bottom edge over the columns in use.
-  const used = cols - last.filter((t) => t === -1).length;
+  // Even out the bottom edge over the columns in use, as far as the pictures allow.
   const bottom = Math.max(0, ...height);
-  for (let c = 0; c < used; c++) {
-    if (height[c] < bottom && !grow(last[c], bottom)) {
-      const t = last[c];
-      return { places, stuck: places[t].colSpan > 1 ? t : lastWide(places) };
-    }
-  }
-  // Columns no tile reached: the right-edge tiles cover column `used - 1` top to
-  // bottom exactly once, so widening them fills the empty columns without overlap.
-  if (used > 0 && used < cols) {
-    for (const p of places) if (p.col + p.colSpan === used) p.colSpan += cols - used;
+  for (let c = 0; c < cols; c++) {
+    const t = last[c];
+    if (t < 0 || height[c] >= bottom) continue;
+    const p = places[t];
+    if (!canGrow(t, bottom - p.row)) continue;
+    if (!grow(t, bottom)) return { places, stuck: p.colSpan > 1 ? t : lastWide(places) };
   }
   return { places, stuck: null };
 }

@@ -79,7 +79,7 @@ export function Tile({ item, now, waiting, onOpen, onMenu, area }: TileProps) {
     </>
   );
 
-  if (!thumb || shape === "article") {
+  if (!thumb) {
     const tone = coverTone(hostOf(item.url));
     const style = { "--c1": tone.base, "--c2": tone.accent, ...area } as CSSProperties;
     return (
@@ -107,6 +107,9 @@ export function Tile({ item, now, waiting, onOpen, onMenu, area }: TileProps) {
 
   return (
     <button type="button" className={`k-tile ${shape}`} data-flip-id={item.id} style={area} {...press} aria-label={title}>
+      {/* The picture whole, over a blurred copy of itself that fills the rest of the tile. */}
+      {/* eslint-disable-next-line @next/next/no-img-element -- remote thumbnails in a static export. */}
+      <img className="k-thumb-fill" src={thumb} alt="" aria-hidden="true" loading="lazy" referrerPolicy="no-referrer" />
       {/* eslint-disable-next-line @next/next/no-img-element -- remote thumbnails in a static export. */}
       <img className="k-thumb" src={thumb} onError={thumbFailed} alt="" loading="lazy" referrerPolicy="no-referrer" />
       <span className="k-src">

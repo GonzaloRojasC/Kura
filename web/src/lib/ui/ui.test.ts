@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { coverTone, hostOf, siteInitial, COVER_TONES } from "./cover";
 import { topTags } from "./tags";
 import { tileShape } from "./tile";
+import { withoutBars } from "@/app/library/ui/thumb";
 import { inWindow, relativeTime } from "./time";
 
 describe("tileShape", () => {
@@ -23,6 +24,15 @@ describe("tileShape", () => {
 
   it("makes articles text tiles", () => {
     expect(tileShape({ url: "https://martinfowler.com/x.html", source: "article" })).toBe("article");
+  });
+
+  it("follows the real shape of the kept image when the PC knows it", () => {
+    const of = (ratio: number, source = "article") => tileShape({ url: "https://a.dev/x", source, metadata: { thumb_ratio: ratio } });
+    expect(of(1.6)).toBe("wide");
+    expect(of(1.778, "youtube")).toBe("wide");
+    expect(of(0.5625, "facebook")).toBe("tall");
+    expect(of(1)).toBe("square");
+    expect(tileShape({ url: "https://a.dev/x", source: "article", metadata: { thumb_ratio: "x" } })).toBe("article");
   });
 
   it("makes everything else square", () => {
@@ -82,5 +92,26 @@ describe("topTags", () => {
   it("orders tags by use, then by name, and keeps the first n", () => {
     const items = [{ tags: ["b", "a"] }, { tags: ["a", "c"] }, { tags: ["c", "a"] }, { tags: ["d"] }];
     expect(topTags(items, 3)).toEqual(["a", "c", "b"]);
+  });
+});
+
+describe("withoutBars", () => {
+  it("swaps YouTube's barred 4:3 frame for the 16:9 one and leaves other images alone", () => {
+    expect(withoutBars("https://i.ytimg.com/vi/XJi8gW2Nx8U/hqdefault.jpg")).toBe("https://i.ytimg.com/vi/XJi8gW2Nx8U/mqdefault.jpg");
+    expect(withoutBars("https://cdn.example.com/hqdefault.jpg")).toBe("https://cdn.example.com/hqdefault.jpg");
+    expect(withoutBars(null)).toBeNull();
+  });
+});
+
+describe("isPinShortcut", () => {
+  it("is Ctrl+S or Cmd+S and nothing else", async () => {
+    const { isPinShortcut } = await import("@/app/library/ui/sidebar");
+    const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) =>
+      isPinShortcut({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
+    expect(key("s", { ctrlKey: true })).toBe(true);
+    expect(key("S", { metaKey: true })).toBe(true);
+    expect(key("s")).toBe(false);
+    expect(key("s", { ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(key("a", { ctrlKey: true })).toBe(false);
   });
 });
