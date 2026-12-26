@@ -27,7 +27,7 @@ Branch: `main` (trunk-based, push after each verified commit). Delivery: work-un
 | T2 | S1 | inline | done (12 tests RED→GREEN, suite 532; verifier fixes) | 6b7ce0f + fix |
 | T3 | S2 | inline | done (16 tests RED→GREEN, suite 548) | 37afb29 |
 | T4 | S3 | inline | done: backend bb62670, desktop UI 2a155cb | bb62670, 2a155cb |
-| T5 | S1–S4 | inline | pending (builds, device check, docs) | |
+| T5 | S1–S4 | inline | done except phone install (needs adb port) | see L11 |
 
 Route evidence: one sequential feature, each task builds on the previous one (T3 needs T2's embeddings, T4 needs T2's retrieval and T1's token log), so no parallel writer units. Risk: T2 adds dependencies (fastembed, sqlite-vec) — item 5, gets an independent check.
 
