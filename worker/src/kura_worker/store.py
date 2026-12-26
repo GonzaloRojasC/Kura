@@ -450,6 +450,18 @@ class Store:
                 "insert or replace into meta (key, value) values (?, ?)", (key, value)
             )
 
+    def queue_state(self) -> dict[str, Any]:
+        """Links the PC still has to process, and until when the queue is paused."""
+        with self.read() as conn:
+            waiting = conn.execute(
+                "select count(*) from jobs where status in ('queued', 'running')"
+            ).fetchone()[0]
+            paused = conn.execute(
+                "select value from meta where key = 'queue_paused_until'"
+            ).fetchone()
+        until = paused[0] if paused and paused[0] > self.now() else None
+        return {"waiting": waiting, "paused_until": until}
+
     def transcribe_videos(self) -> bool:
         """Whether video posts are downloaded and transcribed; on unless switched off."""
         return self.get_meta(TRANSCRIBE_KEY) != "0"

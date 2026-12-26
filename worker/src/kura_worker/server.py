@@ -417,7 +417,8 @@ def create_app(
 
     async def health(request: Request) -> Response:
         worker = await run_in_threadpool(store.worker_status)
-        return JSONResponse({"version": __version__, "worker": worker})
+        queue = await run_in_threadpool(store.queue_state)
+        return JSONResponse({"version": __version__, "worker": worker, "queue": queue})
 
     async def create_item(request: Request) -> Response:
         body = await body_of(request) or {}

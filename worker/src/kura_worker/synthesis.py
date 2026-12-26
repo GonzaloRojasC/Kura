@@ -27,7 +27,7 @@ from claude_agent_sdk import query as sdk_query
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from .errors import PermanentJobError
+from .errors import LIMIT_STATUSES, PermanentJobError, ProviderLimitError, is_limit
 from .extract import Extraction
 
 log = logging.getLogger(__name__)
@@ -72,6 +72,10 @@ class SynthesisFailedError(Exception):
 
 class ProviderFailedError(Exception):
     """A cheaper provider could not give a usable answer; try the next one."""
+
+
+class ProviderLimitFailedError(ProviderFailedError, ProviderLimitError):
+    """A cheaper provider is out of quota: try the next one, or wait if it is last."""
 
 
 class Synthesis(BaseModel):
@@ -209,6 +213,10 @@ class OpenAICompatibleSynthesizer:
             raise ProviderFailedError(
                 f"{self._model} could not be reached: {type(error).__name__}."
             ) from error
+        if response.status_code in LIMIT_STATUSES:
+            raise ProviderLimitFailedError(
+                f"{self._model} answered HTTP {response.status_code}."
+            )
         if response.status_code != 200:
             raise ProviderFailedError(
                 f"{self._model} answered HTTP {response.status_code}."
@@ -313,14 +321,20 @@ def _read(result: ResultMessage | None, error: Exception | None) -> Synthesis:
             "The summary could not be generated: Claude's answer never matched "
             "the expected format."
         )
+    if result is not None and result.is_error:
+        status = f" (HTTP {result.api_error_status})" if result.api_error_status else ""
+        detail = result.result or "; ".join(result.errors or []) or result.subtype
+        message = f"Claude could not answer{status}: {detail}"
+        if is_limit(result.api_error_status, detail):
+            raise ProviderLimitError(message) from error
+        if error is None:
+            raise SynthesisFailedError(message)
     if error is not None:
+        if is_limit(None, str(error)):
+            raise ProviderLimitError(f"Claude could not answer: {error}") from error
         raise error
     if result is None:
         raise SynthesisFailedError("Claude returned no answer.")
-    if result.is_error:
-        status = f" (HTTP {result.api_error_status})" if result.api_error_status else ""
-        detail = result.result or "; ".join(result.errors or []) or result.subtype
-        raise SynthesisFailedError(f"Claude could not answer{status}: {detail}")
     try:
         return Synthesis.model_validate(result.structured_output)
     except ValidationError as invalid:

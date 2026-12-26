@@ -152,7 +152,7 @@ def test_running_out_of_structured_output_retries_fails_for_good():
 
 
 def test_a_failing_claude_process_is_retried_later():
-    fake = FakeQuery(error=ProcessError("rate limited", exit_code=1))
+    fake = FakeQuery(error=ProcessError("crashed", exit_code=1))
 
     with pytest.raises(ProcessError) as error:
         AgentSdkSynthesizer(query=fake).synthesize(URL, EXTRACTION)

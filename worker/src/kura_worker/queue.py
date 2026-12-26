@@ -19,6 +19,9 @@ LEASE = timedelta(minutes=15)
 BACKOFF_BASE = timedelta(seconds=30)
 BACKOFF_MAX = timedelta(hours=1)
 ABANDONED_ERROR = "The worker stopped while processing this item."
+# How long the whole queue waits after the model refuses for usage limits.
+LIMIT_PAUSE = timedelta(minutes=15)
+PAUSED_KEY = "queue_paused_until"
 
 
 class LeaseLostError(Exception):
@@ -47,6 +50,11 @@ class JobQueue:
         store = self._store
         with store.write() as conn:
             now = store.clock()
+            paused = conn.execute(
+                "select value from meta where key = ?", (PAUSED_KEY,)
+            ).fetchone()
+            if paused and paused[0] > iso(now):
+                return None
             expired = iso(now - LEASE)
             # Jobs abandoned by a stopped worker with no attempts left fail for good.
             abandoned = conn.execute(
@@ -87,6 +95,33 @@ class JobQueue:
                 row["id"], row["item_id"], row["url"], row["canonical_url"],
                 row["source"], row["attempts"], row["thumbnail_url"],
             )  # fmt: skip
+
+    def pause(
+        self, reason: str, job_id: int | None = None, worker_id: str | None = None
+    ) -> str:
+        """The model hit its usage limit: hold every job for a while.
+
+        The job that met the limit goes back to the queue with its attempt
+        given back, so a long limit never fails a link. Returns the resume time.
+        """
+        store = self._store
+        with store.write() as conn:
+            now = store.clock()
+            until = iso(now + LIMIT_PAUSE)
+            if job_id is not None and worker_id is not None:
+                job = self._running_job(conn, job_id, worker_id)
+                conn.execute(
+                    "update jobs set status = 'queued', locked_by = null,"
+                    " locked_at = null, attempts = max(attempts - 1, 0),"
+                    " last_error = ?, available_at = ?, updated_at = ? where id = ?",
+                    (reason, iso(now), iso(now), job_id),
+                )
+                self._set_item(conn, job["item_id"], "pending", None)
+            conn.execute(
+                "insert or replace into meta (key, value) values (?, ?)",
+                (PAUSED_KEY, until),
+            )
+        return until
 
     def complete(self, job_id: int, worker_id: str) -> None:
         store = self._store

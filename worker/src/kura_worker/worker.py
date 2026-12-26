@@ -9,7 +9,7 @@ from datetime import timedelta
 
 from . import __version__
 from .config import Settings
-from .errors import PermanentJobError, is_unavailable
+from .errors import PermanentJobError, ProviderLimitError, is_unavailable
 from .extract import Extraction
 from .queue import ClaimedJob, JobQueue, LeaseLostError
 
@@ -77,6 +77,9 @@ class Worker:
         worker_id = self._settings.worker_id
         try:
             extraction = self._call_handler(job)
+        except ProviderLimitError as error:
+            until = self._queue.pause(_truncate(str(error)), job.job_id, worker_id)
+            log.warning("the model hit its usage limit; queue paused until %s", until)
         except PermanentJobError as error:
             self._queue.fail(
                 job.job_id,
@@ -155,7 +158,10 @@ class Worker:
         if self._idle_task is None:
             return
         now = time.monotonic()
-        if self._idle_ran_at is not None and now - self._idle_ran_at < self._idle_interval:
+        if (
+            self._idle_ran_at is not None
+            and now - self._idle_ran_at < self._idle_interval
+        ):
             return
         self._idle_ran_at = now
         try:
