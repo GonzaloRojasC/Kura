@@ -187,3 +187,44 @@ def test_yt_dlp_refuses_long_videos_before_downloading(tmp_path):
 
     assert caught.value.details["title"] == "Una charla"
     assert ydl.downloaded is False
+
+
+def test_yt_dlp_measures_the_audio_when_the_duration_is_unknown(tmp_path):
+    from kura_worker.extract.video import YtDlpDownloader
+
+    ydl = FakeYdl({"title": "Sin duración"})
+    downloader = YtDlpDownloader(ydl, measure=lambda path: MAX_SECONDS + 1)
+
+    with pytest.raises(TooLongError) as caught:
+        downloader.download(REEL, tmp_path)
+
+    assert caught.value.details["title"] == "Sin duración"
+    assert caught.value.details["duration"] == MAX_SECONDS + 1
+
+
+def test_yt_dlp_keeps_short_audio_with_an_unknown_duration(tmp_path):
+    from kura_worker.extract.video import YtDlpDownloader
+
+    info = YtDlpDownloader(
+        FakeYdl({"title": "Corto"}), measure=lambda path: 40.0
+    ).download(REEL, tmp_path)
+
+    assert info.duration == 40.0
+
+
+@pytest.mark.parametrize(
+    "info",
+    [
+        {"title": "En vivo", "is_live": True},
+        {"title": "Pronto", "live_status": "is_upcoming"},
+        {"title": "Lista", "_type": "playlist", "entries": []},
+    ],
+)
+def test_yt_dlp_refuses_live_streams_and_lists_before_downloading(tmp_path, info):
+    from kura_worker.extract.video import NotAVideoError, YtDlpDownloader
+
+    ydl = FakeYdl(info)
+
+    with pytest.raises(NotAVideoError):
+        YtDlpDownloader(ydl).download(REEL, tmp_path)
+    assert ydl.downloaded is False

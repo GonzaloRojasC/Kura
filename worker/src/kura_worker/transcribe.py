@@ -61,20 +61,17 @@ class LocalWhisper:
 
     def transcribe(self, audio: Path) -> Transcript:
         with self._lock:
+            if self._model is None and self._has_gpu():
+                try:
+                    self._load(True)
+                    return self._run(audio)
+                except Exception as error:  # noqa: BLE001 - any GPU trouble: use the CPU from now on
+                    log.warning("Whisper on the GPU failed (%s); using the CPU", error)
+                    self._model = None
+                    self._has_gpu = lambda: False
             if self._model is None:
-                self._load(self._has_gpu())
-            try:
-                return self._run(audio)
-            except RuntimeError as error:
-                # A GPU without its CUDA libraries fails on first use: go to the CPU.
-                if (
-                    "cuda" not in str(error).lower()
-                    and "cublas" not in str(error).lower()
-                ):
-                    raise
-                log.warning("Whisper on the GPU failed (%s); using the CPU", error)
                 self._load(False)
-                return self._run(audio)
+            return self._run(audio)
 
 
 GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"

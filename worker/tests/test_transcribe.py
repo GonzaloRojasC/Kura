@@ -162,3 +162,19 @@ def test_the_fallback_raises_the_last_error_when_all_fail(tmp_path):
 
     with pytest.raises(RuntimeError, match="b"):
         chain.transcribe(tmp_path / "a")
+
+
+def test_falls_back_to_the_cpu_when_the_gpu_model_cannot_load(tmp_path):
+    made = []
+
+    def factory(name, device, compute, root):
+        made.append(device)
+        if device == "cuda":
+            raise ValueError("float16 is not supported on this device")
+        return FakeModel(device)
+
+    whisper = LocalWhisper(tmp_path / "models", factory=factory, has_gpu=lambda: True)
+
+    assert whisper.transcribe(tmp_path / "a.m4a").text == "hola mundo"
+    whisper.transcribe(tmp_path / "b.m4a")
+    assert made == ["cuda", "cpu"]  # the GPU is not tried again

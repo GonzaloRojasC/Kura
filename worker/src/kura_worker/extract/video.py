@@ -48,6 +48,17 @@ class TooLongError(Exception):
         self.seconds = seconds
 
 
+class NotAVideoError(Exception):
+    """A live stream, an upcoming one or a list: never downloaded."""
+
+
+def _audio_seconds(path: Path) -> float | None:
+    import av
+
+    with av.open(str(path)) as container:
+        return container.duration / av.time_base if container.duration else None
+
+
 class AudioDownloader(Protocol):
     def download(self, url: str, folder: Path) -> VideoInfo: ...
 
@@ -133,13 +144,16 @@ def _build(
 class YtDlpDownloader:
     """Downloads only the audio stream; no ffmpeg needed for the formats chosen."""
 
-    def __init__(self, ydl_factory=None, max_seconds: float = MAX_SECONDS) -> None:
+    def __init__(
+        self, ydl_factory=None, max_seconds: float = MAX_SECONDS, measure=_audio_seconds
+    ) -> None:
         if ydl_factory is None:
             import yt_dlp
 
             ydl_factory = yt_dlp.YoutubeDL
         self._ydl = ydl_factory
         self._max = max_seconds
+        self._measure = measure
 
     def download(self, url: str, folder: Path) -> VideoInfo:
         options = {
@@ -155,6 +169,14 @@ class YtDlpDownloader:
         }
         with self._ydl(options) as ydl:
             info = ydl.extract_info(url, download=False)
+            # A stream on air has no end and a list is many videos: neither is a post.
+            if (
+                info.get("is_live")
+                or info.get("live_status") in ("is_live", "is_upcoming")
+                or info.get("_type") in ("playlist", "multi_video")
+                or "entries" in info
+            ):
+                raise NotAVideoError(url)
             details = {
                 "title": info.get("title") or None,
                 "author": info.get("uploader") or info.get("channel") or None,
@@ -168,4 +190,10 @@ class YtDlpDownloader:
         files = [f for f in folder.iterdir() if f.is_file()]
         if not files:
             raise RuntimeError("yt-dlp saved no file")
-        return VideoInfo(audio=max(files, key=lambda f: f.stat().st_size), **details)
+        audio = max(files, key=lambda f: f.stat().st_size)
+        if not details["duration"]:
+            # Some sources do not say how long a video is: measure the file.
+            details["duration"] = self._measure(audio)
+            if (details["duration"] or 0) > self._max:
+                raise TooLongError(details, details["duration"])
+        return VideoInfo(audio=audio, **details)
