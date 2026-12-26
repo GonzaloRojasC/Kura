@@ -64,9 +64,9 @@ Each phase gets its own feature document (`odd/tasks/phase-<n>-<name>.md`) when 
 | R4 | 4 Connection | S1–S7 | [`phase-4-connection.md`](phase-4-connection.md) | done | 315386a..789f16e |
 | R5 | 5 Organization | S8–S13 | [`phase-5-organization.md`](phase-5-organization.md) | done | 399f0a8..a405210 |
 | R6 | 6 Designed UI | S27, S19 | [`phase-6-designed-ui.md`](phase-6-designed-ui.md) | done | ad06a21..2e997f1 + app icon |
-| R7 | 7 Capture and vault | S14–S18 | feature doc when started | pending | |
-| R8 | 8 Search and agent | S20–S23 | feature doc when started | pending | |
-| R9 | 9 New sources | S24–S26 | feature doc when started | pending | |
+| R7 | 7 Capture and vault | S14–S18 | [`phase-7-capture-and-vault.md`](phase-7-capture-and-vault.md) | done | |
+| R8 | 8 Search and agent | S20–S23 | [`phase-8-search-and-agent.md`](phase-8-search-and-agent.md) | done | |
+| R9 | 9 New sources | S24–S26 | [`phase-9-new-sources.md`](phase-9-new-sources.md) | done | 2199024..HEAD |
 
 Order rationale: Spaces sync over the connection of phase 4; robust capture and the vault protect the data before search builds on it; embeddings, the tag vocabulary and the agent share the same local model; new sources reuse the capture states of phase 6; design comes last ("lo importante ahora es lo funcional y las bases").
 
