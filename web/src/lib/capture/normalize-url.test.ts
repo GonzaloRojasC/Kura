@@ -98,6 +98,8 @@ describe("normalizeUrl", () => {
       ["https://x.com/user/status/123", "x"],
       ["https://twitter.com/user/status/123", "x"],
       ["https://www.linkedin.com/posts/user_activity-123", "linkedin"],
+      ["https://lnkd.in/p/eHsmD-Vt", "linkedin"],
+      ["https://t.co/AbC123", "x"],
       ["https://es.pinterest.com/pin/123/", "pinterest"],
       ["https://pin.it/abc", "pinterest"],
       ["https://medium.com/@user/some-post", "article"],

@@ -34,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .urls import InvalidUrlError, normalize_url
+from .urls import InvalidUrlError, is_short_link, names_one_item, normalize_url
 
 Clock = Callable[[], datetime]
 
@@ -213,7 +213,7 @@ ITEM_COLUMNS = (
 MAX_LIMIT = 500
 
 # Bumped when the canonical URL rules change; opening an older library re-applies them.
-CANONICAL_VERSION = "2"
+CANONICAL_VERSION = "3"
 TRANSCRIBE_KEY = "transcribe_videos"
 PAIRING_LIFETIME = timedelta(minutes=5)
 
@@ -345,17 +345,28 @@ class Store:
             if row is not None and row[0] == CANONICAL_VERSION:
                 return
             rows = conn.execute(
-                "select id, url, canonical_url from items order by created_at, id"
+                "select id, url, canonical_url, source from items"
+                " order by created_at, id"
             ).fetchall()
         changes = []
+        sources = []
+        unresolved = []
         for item in rows:
             try:
-                canonical = normalize_url(item["url"]).canonical_url
+                normalized = normalize_url(item["url"])
             except InvalidUrlError:
                 continue
-            if canonical != item["canonical_url"]:
-                changes.append((item["id"], canonical))
-        if changes and str(path) != ":memory:":
+            if is_short_link(item["url"]):
+                # Its canonical URL came from following the link; recomputing it
+                # from the link would undo that. Never followed: process it again.
+                if not names_one_item(item["canonical_url"]):
+                    unresolved.append(item["id"])
+                    if normalized.source != item["source"]:
+                        sources.append((item["id"], normalized.source))
+                continue
+            if normalized.canonical_url != item["canonical_url"]:
+                changes.append((item["id"], normalized.canonical_url))
+        if (changes or sources or unresolved) and str(path) != ":memory:":
             stamp = self.clock().strftime("%Y%m%d-%H%M%S")
             backup = sqlite3.connect(
                 f"{path}.before-canonical-v{CANONICAL_VERSION}-{stamp}"
@@ -385,9 +396,29 @@ class Store:
                     "update items set canonical_url = ?, updated_at = ?, rev = ? where id = ?",
                     (canonical, self.now(), self.next_rev(conn), item_id),
                 )
-            if changes:
+            for item_id, source in sources:
+                conn.execute(
+                    "update items set source = ?, updated_at = ?, rev = ? where id = ?",
+                    (source, self.now(), self.next_rev(conn), item_id),
+                )
+            for item_id in unresolved:
+                conn.execute(
+                    "update items set status = 'pending', last_error = null,"
+                    " updated_at = ?, rev = ? where id = ?",
+                    (self.now(), self.next_rev(conn), item_id),
+                )
+                conn.execute(
+                    "update jobs set status = 'queued', attempts = 0, available_at = ?,"
+                    " locked_by = null, locked_at = null, last_error = null,"
+                    " updated_at = ? where item_id = ?",
+                    (self.now(), self.now(), item_id),
+                )
+            if changes or unresolved:
                 log.info(
-                    "Applied the canonical URL rules to %s saved links", len(changes)
+                    "Applied the canonical URL rules to %s saved links; %s share"
+                    " links go back to the queue",
+                    len(changes),
+                    len(unresolved),
                 )
             conn.execute(
                 "insert or replace into meta (key, value) values ('canonical_version', ?)",

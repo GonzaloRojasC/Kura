@@ -44,7 +44,7 @@ def test_opening_an_old_library_merges_same_platform_duplicates(tmp_path, clock)
     assert set(items[0]["space_ids"]) == {jobs["id"], ideas["id"]}
     assert store.is_tombstoned("b" * 8)
     assert list(
-        tmp_path.glob("kura.db.before-canonical-v2*")
+        tmp_path.glob("kura.db.before-canonical-v3*")
     )  # a backup was made first
     store.close()
 
@@ -77,9 +77,9 @@ def test_the_migration_runs_once(tmp_path, clock):
         version = conn.execute(
             "select value from meta where key = 'canonical_version'"
         ).fetchone()[0]
-    assert version == "2"
+    assert version == "3"
     assert not list(
-        tmp_path.glob("kura.db.before-canonical-v2*")
+        tmp_path.glob("kura.db.before-canonical-v3*")
     )  # nothing to change, no backup
     store.close()
 

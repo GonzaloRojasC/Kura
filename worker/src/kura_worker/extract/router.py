@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from ..queue import ClaimedJob
+from ..urls import InvalidUrlError, is_short_link, names_one_item, normalize_url
 from . import Extraction
 from .fetch import Fetcher
 from .social import clean_title
@@ -42,6 +43,11 @@ class ContentExtractor:
         return replace(result, title=title, author=author)
 
     def _extract(self, job: ClaimedJob) -> Extraction:
+        landing = self._follow(job)
+        if landing is not None:
+            job, final_url = landing
+            result = self._extract(job)
+            return replace(result, metadata={**result.metadata, "final_url": final_url})
         url = job.canonical_url
         if job.source == "youtube" and video_id(url):
             result = extract_youtube(url, self._fetcher, self._transcripts)
@@ -53,6 +59,25 @@ class ContentExtractor:
                 url, self._fetcher, self._downloader, self._transcriber
             )
         return extract_web_page(url, self._fetcher)
+
+    def _follow(self, job: ClaimedJob) -> tuple[ClaimedJob, str] | None:
+        """A share link opens the post it leads to, with that post's source.
+
+        None when it is not a share link or lands on no single post (a login wall).
+        """
+        if not is_short_link(job.canonical_url):
+            return None
+        final_url = self._fetcher.get(job.canonical_url).url
+        try:
+            resolved = normalize_url(final_url)
+        except InvalidUrlError:
+            return None
+        if not names_one_item(resolved.canonical_url):
+            return None
+        post = replace(
+            job, canonical_url=resolved.canonical_url, source=resolved.source
+        )
+        return post, final_url
 
     def _can_transcribe(self) -> bool:
         return bool(self._downloader and self._transcriber and self._enabled())

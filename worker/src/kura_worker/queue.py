@@ -240,8 +240,9 @@ class JobQueue:
     def _resolve_short_link(
         self, conn: sqlite3.Connection, item_id: str, item: sqlite3.Row, e: Extraction
     ) -> bool:
-        """A short share link (vm.tiktok.com) takes the canonical URL it redirected to,
-        or merges into the item that already has it. False when it was merged."""
+        """A short share link (vm.tiktok.com, lnkd.in, bit.ly) takes the canonical URL
+        and source it redirected to, or merges into the item that already has it.
+        False when it was merged."""
         final_url = e.metadata.get("final_url")
         if not final_url or not is_short_link(item["url"]):
             return True
@@ -250,8 +251,7 @@ class JobQueue:
         except InvalidUrlError:
             return True
         if (
-            resolved.source != item["source"]
-            or resolved.canonical_url == item["canonical_url"]
+            resolved.canonical_url == item["canonical_url"]
             # An expired link lands on the home or login page: that is no identity.
             or not names_one_item(resolved.canonical_url)
         ):
@@ -264,8 +264,8 @@ class JobQueue:
             self._store.merge_into(conn, other["id"], item_id)
             return False
         conn.execute(
-            "update items set canonical_url = ? where id = ?",
-            (resolved.canonical_url, item_id),
+            "update items set canonical_url = ?, source = ? where id = ?",
+            (resolved.canonical_url, resolved.source, item_id),
         )
         return True
 

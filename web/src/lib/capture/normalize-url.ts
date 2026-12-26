@@ -32,7 +32,7 @@ export const MAX_URL_LENGTH = 2048;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
 /** Parameters added by share sheets and ad trackers; they never change the content. */
-const TRACKING_PARAMS = new Set(["si", "igsh", "igshid", "fbclid"]);
+const TRACKING_PARAMS = new Set(["si", "igsh", "igshid", "fbclid", "rcm", "rdid", "share_url", "evlk", "mibextid"]);
 const TRACKING_PREFIXES = ["utm_"];
 
 /** Registrable domains per source; subdomains (m., www., es.) match too. */
@@ -41,8 +41,8 @@ const SOURCE_DOMAINS: Record<Exclude<Source, "article">, string[]> = {
   tiktok: ["tiktok.com"],
   instagram: ["instagram.com"],
   facebook: ["facebook.com", "fb.watch"],
-  x: ["x.com", "twitter.com"],
-  linkedin: ["linkedin.com"],
+  x: ["x.com", "twitter.com", "t.co"],
+  linkedin: ["linkedin.com", "lnkd.in"],
   pinterest: ["pinterest.com", "pin.it"],
 };
 
