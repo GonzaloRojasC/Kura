@@ -11,6 +11,8 @@ export const ERRORS = {
   unauthorized: "Kura en esta PC rechazó el token del dispositivo.",
   invalidName: "El nombre de un espacio necesita de 1 a 60 caracteres.",
   invalidVault: "Ese archivo no es una bóveda de Kura.",
+  agentUnavailable: "No se pudo responder ahora. Intenta de nuevo en un rato.",
+  invalidQuestion: "Escribe una pregunta de hasta 500 caracteres.",
   spaceDeleted: "Ese espacio se eliminó.",
   invalidSpace: "Ese espacio no está disponible. Intenta de nuevo.",
   notConfigured: "Primero configura la dirección de tu PC y el token del dispositivo en Ajustes.",

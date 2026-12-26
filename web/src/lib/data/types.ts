@@ -65,6 +65,26 @@ export interface PairingCode {
   qr: string;
 }
 
+/** The library agent's answer: what it found, which links it used, what it cost. */
+export interface AskAnswer {
+  answer: string;
+  sources: { id: string; title: string | null; url: string }[];
+  full_text: string[];
+  provider: string | null;
+  tokens: { input: number; output: number };
+}
+
+/** A possible duplicate tag the PC found; the owner decides. */
+export interface TagSuggestion {
+  tag: string;
+  candidate: string;
+  score: number;
+  tag_count: number;
+  candidate_count: number;
+}
+
+export type TokenUsage = Record<string, { calls: number; input_tokens: number; output_tokens: number }>;
+
 /** What importing a vault file merged into the library. */
 export interface VaultImport {
   items_added: number;

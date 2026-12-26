@@ -13,6 +13,9 @@ import type {
   SpaceList,
   SyncResult,
   VaultImport,
+  AskAnswer,
+  TagSuggestion,
+  TokenUsage,
 } from "./types";
 import { ERRORS } from "@/lib/i18n/errors";
 
@@ -120,6 +123,30 @@ export class HttpBackend implements KuraBackend {
     await this.request<void>("DELETE", `/api/devices/${encodeURIComponent(id)}`);
   }
 
+  // --- agent, tags and token use (loopback only: the desktop app) ---------
+
+  /** Answers from the saved links: search on the PC first, the model last. */
+  ask(question: string): Promise<AskAnswer> {
+    return this.request<AskAnswer>("POST", "/api/ask", { question });
+  }
+
+  async tagSuggestions(): Promise<TagSuggestion[]> {
+    return (await this.request<{ suggestions: TagSuggestion[] }>("GET", "/api/tags/suggestions")).suggestions;
+  }
+
+  /** Renames `from` to `to` on every link; returns how many changed. */
+  async mergeTags(from: string, to: string): Promise<number> {
+    return (await this.request<{ items: number }>("POST", "/api/tags/merge", { from, to })).items;
+  }
+
+  async dismissTagSuggestion(tag: string, candidate: string): Promise<void> {
+    await this.request<void>("POST", "/api/tags/dismiss", { tag, candidate });
+  }
+
+  async tokenUsage(): Promise<TokenUsage> {
+    return (await this.request<{ usage: TokenUsage }>("GET", "/api/usage")).usage;
+  }
+
   // --- vault (loopback only: the desktop app) ----------------------------
 
   /** The PC writes the vault zip into its Downloads folder. */
@@ -220,6 +247,8 @@ async function failure(response: Response): Promise<KuraError> {
     invalid_space: "invalid_space",
     invalid_space_ids: "invalid_space",
     invalid_vault: "invalid_vault",
+    agent_unavailable: "agent_unavailable",
+    invalid_question: "invalid_question",
   };
   const code = typeof apiError === "string" && Object.hasOwn(named, apiError) ? named[apiError] : response.status === 429 ? "too_many_attempts" : known[response.status];
   if (code) return new KuraError(code, typeof apiError === "string" ? apiError : code, response.status);

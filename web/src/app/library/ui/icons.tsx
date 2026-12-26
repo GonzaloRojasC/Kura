@@ -35,6 +35,7 @@ const PATHS = {
       <path d="m20 20-3.5-3.5" />
     </>
   ),
+  ask: <path d="M4 5h16v11H9l-5 4zM9 10h6" />,
   plus: <path d="M12 5v14M5 12h14" />,
   link: (
     <>

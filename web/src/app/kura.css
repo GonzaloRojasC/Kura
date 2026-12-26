@@ -396,3 +396,7 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
 
 /* Phone: same darker gradient, without the live blur. */
 @media (max-width: 767px), (hover: none) and (max-height: 600px) { .k-info::before { display: none; } }
+
+/* Inline link-like button (agent sources). */
+.k-link { color: var(--k-text, #e8ecf4); text-align: left; text-decoration: underline; text-decoration-color: rgba(255, 255, 255, 0.25); text-underline-offset: 3px; }
+.k-link:hover { text-decoration-color: currentColor; }

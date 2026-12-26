@@ -299,6 +299,46 @@ describe("HttpBackend thumbnails", () => {
 });
 
 describe("HttpBackend vault", () => {
+  it("asks the library a question and returns the answer with its sources", async () => {
+    const answer = { answer: "Tienes un curso [1].", sources: [{ id: "a", title: "Curso", url: "https://a.dev" }], full_text: [], provider: "claude:haiku", tokens: { input: 900, output: 40 } };
+    const { backend, call } = setup(reply(200, answer));
+
+    const result = await backend.ask("machine learning");
+
+    expect(call().url).toBe("http://pc:8765/api/ask");
+    expect(call().init.method).toBe("POST");
+    expect(JSON.parse(String(call().init.body))).toEqual({ question: "machine learning" });
+    expect(result).toEqual(answer);
+  });
+
+  it("explains when the agent cannot answer", async () => {
+    const { backend } = setup(reply(502, { error: "agent_unavailable" }));
+
+    await expect(backend.ask("hola")).rejects.toMatchObject({ code: "agent_unavailable" });
+  });
+
+  it("lists, merges and dismisses tag suggestions", async () => {
+    const list = setup(reply(200, { suggestions: [{ tag: "a-b", candidate: "c", score: 0.85, tag_count: 1, candidate_count: 3 }] }));
+    expect(await list.backend.tagSuggestions()).toHaveLength(1);
+    expect(list.call().url).toBe("http://pc:8765/api/tags/suggestions");
+
+    const merge = setup(reply(200, { items: 2 }));
+    expect(await merge.backend.mergeTags("a-b", "c")).toBe(2);
+    expect(JSON.parse(String(merge.call().init.body))).toEqual({ from: "a-b", to: "c" });
+
+    const dismiss = setup(reply(204));
+    await dismiss.backend.dismissTagSuggestion("a-b", "c");
+    expect(dismiss.call().url).toBe("http://pc:8765/api/tags/dismiss");
+    expect(JSON.parse(String(dismiss.call().init.body))).toEqual({ tag: "a-b", candidate: "c" });
+  });
+
+  it("reads the token totals", async () => {
+    const { backend, call } = setup(reply(200, { usage: { summary: { calls: 2, input_tokens: 10, output_tokens: 4 } } }));
+
+    expect(await backend.tokenUsage()).toEqual({ summary: { calls: 2, input_tokens: 10, output_tokens: 4 } });
+    expect(call().url).toBe("http://pc:8765/api/usage");
+  });
+
   it("asks the PC to write the vault file and returns where it went", async () => {
     const { backend, call } = setup(reply(200, { path: "C:\\Users\\me\\Downloads\\kura-vault-20261225-120000.zip" }));
 

@@ -25,6 +25,8 @@ import { inWindow, type TimeWindow } from "@/lib/ui/time";
 
 import { DeviceList } from "./devices";
 import { VaultActions } from "./vault";
+import { AskPanel } from "./ask";
+import { TagSuggestions } from "./tag-suggestions";
 import { SpaceActions, SpacesList } from "./spaces";
 import { SyncBar } from "./sync-bar";
 import { Backdrop } from "./ui/backdrop";
@@ -56,7 +58,7 @@ const viewOrder = (view: string, spaceIds: string[]) => (view === "all" ? 0 : vi
 const altersViews = (changes: SyncChanges) =>
   [changes.items, changes.deleted, changes.spaces, changes.deleted_spaces].some((list) => list?.length);
 
-type PanelName = "devices" | "settings" | "spaces" | "create" | "link" | "space";
+type PanelName = "devices" | "settings" | "spaces" | "create" | "link" | "space" | "ask";
 
 /** The library: bento of links, spaces, filters, search, capture, detail, and the PC status. */
 export function Library() {
@@ -434,7 +436,7 @@ export function Library() {
       <Backdrop />
       {shell && <TitleBar />}
       <div className={`k-app${shell ? " with-titlebar" : ""}`}>
-        <Sidebar spaces={spaces} view={view} onView={goTo} status={pcStatus(health, now)} now={now} onDevices={desktop ? () => setPanel("devices") : null} />
+        <Sidebar spaces={spaces} view={view} onView={goTo} status={pcStatus(health, now)} now={now} onDevices={desktop ? () => setPanel("devices") : null} onAsk={desktop ? () => setPanel("ask") : null} />
         <main ref={main} className="k-main">
           <div className="k-phone-only" style={{ alignItems: "center", gap: 10, marginBottom: 14 }}>
             <Mark size={26} />
@@ -558,7 +560,19 @@ export function Library() {
       {panel === "devices" && desktop && (
         <Panel title={ES.devices.title} onClose={closePanel}>
           <DeviceList backend={desktop} />
+          <TagSuggestions backend={desktop} />
           <VaultActions backend={desktop} />
+        </Panel>
+      )}
+      {panel === "ask" && desktop && (
+        <Panel title={ES.ask.title} onClose={closePanel}>
+          <AskPanel
+            backend={desktop}
+            onOpen={(id) => {
+              closePanel();
+              setOpenId(id);
+            }}
+          />
         </Panel>
       )}
       {panel === "spaces" && (

@@ -20,10 +20,11 @@ interface SidebarProps {
   now: Date;
   /** Shown on the desktop app only, where devices are paired. */
   onDevices: (() => void) | null;
+  onAsk?: (() => void) | null;
 }
 
 /** Desktop navigation: icons only, expands on hover. */
-export function Sidebar({ spaces, view, onView, status, now, onDevices }: SidebarProps) {
+export function Sidebar({ spaces, view, onView, status, now, onDevices, onAsk = null }: SidebarProps) {
   const ref = useRef<HTMLElement>(null);
   // Slide the highlight to the active item whenever the view or the list of spaces changes.
   useGSAP(
@@ -95,6 +96,12 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices }: Sideba
         ),
       )}
       <div className="k-side-bottom">
+        {onAsk && (
+          <button type="button" className="k-nav" onClick={onAsk} title={ES.nav.ask}>
+            <Icon name="ask" />
+            <span className="k-fade">{ES.nav.ask}</span>
+          </button>
+        )}
         {onDevices && (
           <button type="button" className="k-nav" onClick={onDevices} title={ES.nav.devices}>
             <Icon name="devices" />
