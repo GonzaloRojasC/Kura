@@ -13,7 +13,7 @@ Objective: read what is said in videos without captions (Facebook, Instagram, Ti
 | ID | Specs | Route | Status | Evidence |
 |---|---|---|---|---|
 | T1 | S1, S3, S4, S5 | inline | done | 598 tests; real FB video: real title, author Skool, es transcript in 67 s (first model download, 464 MB), no audio left |
-| T2 | S2 | inline | pending | |
+| T2 | S2 | inline | done | 604 tests; Groq not run live (no key) |
 | T3 | S1 | inline | pending | |
 | T4 | S1–S5 | inline | pending | |
 

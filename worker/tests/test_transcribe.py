@@ -64,3 +64,101 @@ def test_other_errors_are_not_hidden(tmp_path):
 
     with pytest.raises(RuntimeError, match="bad audio"):
         whisper.transcribe(tmp_path / "a.m4a")
+
+
+class FakeResponse:
+    def __init__(self, status, body):
+        self.status_code = status
+        self._body = body
+
+    def json(self):
+        return self._body
+
+
+class FakeSession:
+    def __init__(self, response):
+        self.response = response
+        self.calls = []
+
+    def post(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        if isinstance(self.response, Exception):
+            raise self.response
+        return self.response
+
+
+def test_groq_sends_the_audio_and_reads_the_text(tmp_path):
+    from kura_worker.transcribe import GroqWhisper
+
+    audio = tmp_path / "a.m4a"
+    audio.write_bytes(b"audio")
+    session = FakeSession(
+        FakeResponse(200, {"text": " hola mundo ", "language": "spanish"})
+    )
+
+    result = GroqWhisper("gsk_test", session=session).transcribe(audio)
+
+    assert (result.text, result.language, result.engine) == ("hola mundo", "es", "groq")
+    [(url, kwargs)] = session.calls
+    assert url == "https://api.groq.com/openai/v1/audio/transcriptions"
+    assert kwargs["headers"]["Authorization"] == "Bearer gsk_test"
+    assert kwargs["data"]["model"] == "whisper-large-v3-turbo"
+
+
+def test_groq_errors_are_raised(tmp_path):
+    from kura_worker.transcribe import GroqWhisper
+
+    audio = tmp_path / "a.m4a"
+    audio.write_bytes(b"audio")
+
+    with pytest.raises(RuntimeError, match="429"):
+        GroqWhisper("k", session=FakeSession(FakeResponse(429, {}))).transcribe(audio)
+
+
+def test_groq_skips_files_over_its_limit(tmp_path):
+    from kura_worker.transcribe import GroqWhisper
+
+    audio = tmp_path / "big.m4a"
+    audio.write_bytes(b"x" * 11)
+    session = FakeSession(FakeResponse(200, {"text": "x"}))
+
+    with pytest.raises(RuntimeError, match="too large"):
+        GroqWhisper("k", session=session, max_bytes=10).transcribe(audio)
+    assert session.calls == []
+
+
+class Named:
+    def __init__(self, engine, error=None):
+        self.engine = engine
+        self.error = error
+        self.calls = 0
+
+    def transcribe(self, audio):
+        from kura_worker.extract.video import Transcript
+
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return Transcript(text="t", language="es", engine=self.engine)
+
+
+def test_the_fallback_uses_the_next_transcriber_when_one_fails(tmp_path):
+    from kura_worker.transcribe import FallbackTranscriber
+
+    groq, local = Named("groq", RuntimeError("down")), Named("local")
+
+    assert (
+        FallbackTranscriber([groq, local]).transcribe(tmp_path / "a").engine == "local"
+    )
+    assert (groq.calls, local.calls) == (1, 1)
+
+
+def test_the_fallback_raises_the_last_error_when_all_fail(tmp_path):
+    from kura_worker.transcribe import FallbackTranscriber
+
+    chain = FallbackTranscriber(
+        [Named("groq", RuntimeError("a")), Named("local", RuntimeError("b"))]
+    )
+
+    with pytest.raises(RuntimeError, match="b"):
+        chain.transcribe(tmp_path / "a")

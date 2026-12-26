@@ -344,3 +344,11 @@ def test_the_free_provider_is_read_from_the_environment():
 def test_an_incomplete_free_provider_is_refused(extra, message):
     with pytest.raises(ValueError, match=message):
         Settings.from_env({**ENV, **extra})
+
+
+def test_settings_read_the_groq_key_and_never_print_it():
+    assert Settings.from_env(ENV).groq_api_key is None
+    settings = Settings.from_env({**ENV, "KURA_GROQ_API_KEY": "gsk_secret"})
+
+    assert settings.groq_api_key == "gsk_secret"
+    assert "gsk_secret" not in repr(settings)

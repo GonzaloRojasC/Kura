@@ -240,6 +240,16 @@ def _build_agent(settings: Settings, store: Store, vectors):
     return LibraryAgent(store, vectors, models)
 
 
+def _build_transcriber(settings: Settings):
+    from .transcribe import FallbackTranscriber, GroqWhisper, LocalWhisper
+
+    local = LocalWhisper(settings.data_dir / "models" / "whisper")
+    if not settings.groq_api_key:
+        return local
+    log.info("Video audio goes to Groq first, then the local model")
+    return FallbackTranscriber([GroqWhisper(settings.groq_api_key), local])
+
+
 def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags=None):
     from .extract.fetch import SafeFetcher
     from .extract.router import ContentExtractor
@@ -255,7 +265,6 @@ def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags
         OpenAICompatibleSynthesizer,
     )
     from .thumb_backfill import ThumbnailBackfill
-    from .transcribe import LocalWhisper
     from .worker import Worker
 
     fetcher = SafeFetcher()
@@ -276,7 +285,7 @@ def _build_worker(settings: Settings, store: Store, thumbs: ThumbnailStore, tags
             fetcher,
             youtube_transcripts(),
             YtDlpDownloader(),
-            LocalWhisper(settings.data_dir / "models" / "whisper"),
+            _build_transcriber(settings),
         ),
         FallbackSynthesizer(writers),
         thumbs=thumbs,

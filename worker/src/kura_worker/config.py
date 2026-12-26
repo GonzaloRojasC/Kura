@@ -38,6 +38,9 @@ class Settings:
     llm_model: str | None = None
     # Seconds to wait for that writer before falling back to Claude.
     llm_timeout: float = 60.0
+    # Optional Groq key: video audio is transcribed there first (free tier),
+    # with the local Whisper model as fallback. Unset means local only.
+    groq_api_key: str | None = field(default=None, repr=False)
     # The API listens on this port: on every interface and announced with mDNS,
     # so paired devices on the same Wi-Fi find it; on loopback only without lan.
     port: int = DEFAULT_PORT
@@ -59,6 +62,7 @@ class Settings:
             llm_api_key=env.get("KURA_LLM_API_KEY") or None,
             llm_model=env.get("KURA_LLM_MODEL") or None,
             llm_timeout=_seconds(env, "KURA_LLM_TIMEOUT", cls.llm_timeout),
+            groq_api_key=env.get("KURA_GROQ_API_KEY") or None,
         )
 
 

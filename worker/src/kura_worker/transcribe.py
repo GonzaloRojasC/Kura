@@ -75,3 +75,70 @@ class LocalWhisper:
                 log.warning("Whisper on the GPU failed (%s); using the CPU", error)
                 self._load(False)
                 return self._run(audio)
+
+
+GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+GROQ_MODEL = "whisper-large-v3-turbo"
+# Groq's free tier takes files up to 25 MB.
+GROQ_MAX_BYTES = 25 * 1024 * 1024
+_LANGUAGE_CODES = {"spanish": "es", "english": "en", "portuguese": "pt", "french": "fr"}
+
+
+class GroqWhisper:
+    """Groq's hosted Whisper (free tier): fast, used only with a key."""
+
+    def __init__(
+        self,
+        api_key: str,
+        session=None,
+        timeout: float = 120.0,
+        max_bytes: int = GROQ_MAX_BYTES,
+    ) -> None:
+        if session is None:
+            import requests
+
+            session = requests.Session()
+        self._key = api_key
+        self._session = session
+        self._timeout = timeout
+        self._max = max_bytes
+
+    def transcribe(self, audio: Path) -> Transcript:
+        if audio.stat().st_size > self._max:
+            raise RuntimeError("audio too large for Groq")
+        with audio.open("rb") as file:
+            response = self._session.post(
+                GROQ_URL,
+                headers={"Authorization": f"Bearer {self._key}"},
+                data={"model": GROQ_MODEL, "response_format": "verbose_json"},
+                files={"file": (audio.name, file)},
+                timeout=self._timeout,
+            )
+        if response.status_code != 200:
+            raise RuntimeError(f"Groq answered {response.status_code}")
+        body = response.json()
+        language = str(body.get("language") or "").lower()
+        return Transcript(
+            text=str(body.get("text") or "").strip(),
+            language=_LANGUAGE_CODES.get(
+                language, language if len(language) == 2 else None
+            ),
+            engine="groq",
+        )
+
+
+class FallbackTranscriber:
+    """Tries each transcriber in order; the next one runs when one fails."""
+
+    def __init__(self, transcribers) -> None:
+        self._chain = list(transcribers)
+
+    def transcribe(self, audio: Path) -> Transcript:
+        error: Exception | None = None
+        for transcriber in self._chain:
+            try:
+                return transcriber.transcribe(audio)
+            except Exception as exc:  # noqa: BLE001 - try the next one
+                log.warning("%s failed: %s", type(transcriber).__name__, exc)
+                error = exc
+        raise error or RuntimeError("no transcriber configured")
