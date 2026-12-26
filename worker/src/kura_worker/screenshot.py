@@ -16,8 +16,8 @@ import subprocess
 import tempfile
 import threading
 from collections.abc import Callable
-from typing import Self
 from pathlib import Path
+from typing import Self
 from urllib.parse import urlsplit
 
 from .extract.fetch import is_public_address
