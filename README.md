@@ -122,6 +122,11 @@ more.
 - **Search**: over titles, tags, summaries and content, ignoring accents.
   Searching by meaning comes later with embeddings.
 - **Your PC**: the desktop app shows whether the worker is online, busy or off.
+- **Chat** (desktop only): ask about what you saved or ask it to organize.
+  Claude (through your Claude Code sign-in) uses tools on your PC to search
+  the library, read a link, list, create and rename spaces, and add or remove
+  links from them. It never deletes links or spaces; each change shows under
+  its reply. The PC serves it at `POST /api/chat`, to the desktop app only.
 - **Look**: the interface is in Spanish. Links sit in a bento grid whose tile
   shape follows the source (wide YouTube videos, tall reels and TikToks, text
   tiles for articles). Filter by source, frequent tag or time; hover a tile for
