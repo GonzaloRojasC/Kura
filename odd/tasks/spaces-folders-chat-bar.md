@@ -18,7 +18,7 @@ Objective: nested spaces shown as folders, a chat side bar with sources, a Ctrl+
 | T1 | S3, S5 | inline | done | eslint/tsc clean, 268 web tests; unpin blurs focus inside and collapses unless hovered |
 | T2 | S4 | inline | done | 666 worker + 269 web tests; switch in meta, GET/PUT /api/settings (loopback), router reads it per job; CPU half cores, beam_size=1 |
 | T3 | S1 | inline | done | 677 worker + 278 web tests; spaces.parent_id (additive alter), move_space with cycle check, delete moves children up, space_moves push, vault keeps parents, chat move_space tool. Risk: item 1 (persisted schema) |
-| T4 | S1 | inline | pending | folder view in web |
+| T4 | S1 | inline | done | Folders view (top level in All, children in a space), breadcrumbs, sidebar tree opening the viewed branch, Move select in space actions; checked in the browser against the PC |
 | T5 | S2 | inline | pending | chat side bar + sources |
 | T6 | S6 | inline | pending | compact filters, phone pass |
 | T7 | S1–S6 | inline | pending | checks, RDD, install desktop and phone |

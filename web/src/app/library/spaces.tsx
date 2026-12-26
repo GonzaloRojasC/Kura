@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 
 import type { Space, SpaceList } from "@/lib/data";
+import { isInside, pathOf } from "@/lib/data/spaces";
 import { ES } from "@/lib/i18n/es";
 
 import { CreateForm } from "./ui/create-menu";
@@ -10,13 +11,16 @@ import { Icon } from "./ui/icons";
 
 interface SpaceActionsProps {
   space: Space;
+  /** Every space, to offer where this one can move. */
+  spaces: Space[];
+  onMove: (parentId: string | null) => void;
   /** Resolves to false when it failed, so the typed name is kept. */
   onRename: (name: string) => Promise<boolean>;
   onDelete: () => void;
 }
 
 /** Rename or delete the space being viewed; links in it are never deleted. */
-export function SpaceActions({ space, onRename, onDelete }: SpaceActionsProps) {
+export function SpaceActions({ space, spaces, onMove, onRename, onDelete }: SpaceActionsProps) {
   const [name, setName] = useState<string | null>(null);
 
   const rename = async (event: FormEvent) => {
@@ -54,6 +58,24 @@ export function SpaceActions({ space, onRename, onDelete }: SpaceActionsProps) {
         <Icon name="pencil" className="size-[14px]" />
         {ES.space.rename}
       </button>
+      <label className="k-btn ghost small k-move">
+        <Icon name="folder" className="size-[14px]" />
+        {ES.space.move}
+        <select
+          aria-label={ES.space.moveTo}
+          value={space.parent_id ?? ""}
+          onChange={(event) => onMove(event.target.value || null)}
+        >
+          <option value="">{ES.space.top}</option>
+          {spaces
+            .filter((other) => !isInside(spaces, other.id, space.id))
+            .map((other) => (
+              <option key={other.id} value={other.id}>
+                {pathOf(spaces, other.id).map((step) => step.name).join(" / ")}
+              </option>
+            ))}
+        </select>
+      </label>
       <button type="button" className="k-btn ghost small danger" onClick={remove}>
         <Icon name="trash" className="size-[14px]" />
         {ES.space.delete}

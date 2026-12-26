@@ -95,14 +95,25 @@ export const ES = {
     create: "Crear",
     cancel: "Cancelar",
   },
+  folders: {
+    label: "Espacios",
+    meta: (links: number, inside: number) =>
+      [links === 1 ? "1 enlace" : `${links} enlaces`, ...(inside ? [inside === 1 ? "1 subespacio" : `${inside} subespacios`] : [])].join(" · "),
+    newTop: "Nuevo espacio",
+    newSub: "Nuevo subespacio",
+    placeholder: "Nombre",
+  },
   space: {
     rename: "Renombrar espacio",
     delete: "Eliminar espacio",
+    move: "Mover",
+    moveTo: "Mover a",
+    top: "Arriba de todo",
     name: "Nombre del espacio",
     save: "Guardar",
     cancel: "Cancelar",
     confirmDelete: (name: string) =>
-      `¿Eliminar el espacio "${name}"? No se borra ningún enlace: los que no estén en otro espacio vuelven al Inbox.`,
+      `¿Eliminar el espacio "${name}"? No se borra ningún enlace: los que no estén en otro espacio vuelven al Inbox, y sus subespacios suben un nivel.`,
   },
   empty: {
     search: "Nada coincide con esa búsqueda.",

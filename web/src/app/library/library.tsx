@@ -19,6 +19,7 @@ import {
   type SyncChanges,
 } from "@/lib/data";
 
+import { childrenOf, pathOf } from "@/lib/data/spaces";
 import { ES } from "@/lib/i18n/es";
 import { topTags } from "@/lib/ui/tags";
 import { inWindow, type TimeWindow } from "@/lib/ui/time";
@@ -37,6 +38,7 @@ import { Detail } from "./ui/detail";
 import { ItemMenu, type MenuAt } from "./ui/item-menu";
 import { TitleBar, useDesktopShell } from "./ui/title-bar";
 import { Filters } from "./ui/filters";
+import { Folders } from "./ui/folders";
 import { Icon, Mark } from "./ui/icons";
 import { Flip, gsap, isPhoneLayout, prefersReducedMotion, useGSAP } from "./ui/motion";
 import { Overview } from "./ui/overview";
@@ -297,7 +299,9 @@ export function Library() {
     setSource(null);
     setTag(null);
   };
-  const createSpace = (name: string) => changeSpaces(() => getBackend().createSpace(name));
+  const createSpace = (name: string, parentId: string | null = null) => changeSpaces(() => getBackend().createSpace(name, parentId));
+  const crumbs = selectedSpace ? pathOf(known, selectedSpace.id).slice(0, -1) : [];
+  const folderParent = view === "all" ? null : selectedSpace ? selectedSpace.id : undefined;
   const closePanel = () => setPanel(null);
 
   const main = useRef<HTMLElement>(null);
@@ -460,12 +464,26 @@ export function Library() {
           </div>
           <header className="k-header">
             <div style={{ minWidth: 0 }}>
+              {crumbs.length > 0 && (
+                <nav className="k-crumbs" aria-label={ES.folders.label}>
+                  {crumbs.map((space) => (
+                    <span key={space.id} style={{ display: "contents" }}>
+                      <button type="button" onClick={() => goTo(space.id)}>
+                        {space.name}
+                      </button>
+                      <span aria-hidden="true">/</span>
+                    </span>
+                  ))}
+                </nav>
+              )}
               <ViewTitle text={title} />
               <p className="k-sub">{view === "all" ? ES.header.allSubtitle : ES.header.count(shown.length)}</p>
               {selectedSpace && (
                 <SpaceActions
                   key={selectedSpace.id}
                   space={selectedSpace}
+                  spaces={known}
+                  onMove={(parentId) => void changeSpaces(() => getBackend().moveSpace(selectedSpace.id, parentId))}
                   onRename={(name) => changeSpaces(() => getBackend().renameSpace(selectedSpace.id, name))}
                   onDelete={() => void changeSpaces(() => getBackend().deleteSpace(selectedSpace.id))}
                 />
@@ -495,6 +513,10 @@ export function Library() {
             />
           )}
 
+          {folderParent !== undefined && !searching && (
+            <Folders spaces={known} parentId={folderParent} onOpen={goTo} onCreate={createSpace} />
+          )}
+
           <Filters
             sources={sources}
             total={shown.length}
@@ -512,7 +534,7 @@ export function Library() {
                 <button type="button" className="k-pill" aria-pressed={view === "inbox"} onClick={() => goTo("inbox")}>
                   {ES.nav.inbox} <span className="k-c">{spaces?.inbox_count ?? 0}</span>
                 </button>
-                {known.map((space) => (
+                {childrenOf(known, null).map((space) => (
                   <button key={space.id} type="button" className="k-pill" aria-pressed={view === space.id} onClick={() => goTo(space.id)}>
                     {space.name} <span className="k-c">{space.item_count}</span>
                   </button>

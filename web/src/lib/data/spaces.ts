@@ -25,7 +25,7 @@ const parentOf = (spaces: readonly Space[], space: Space): string | null =>
   space.parent_id && spaces.some((other) => other.id === space.parent_id) ? space.parent_id : null;
 
 /** The direct children of `parentId`, or the top level for null, in the given order. */
-export function childrenOf(spaces: readonly Space[], parentId: string | null): Space[] {
+export function childrenOf<S extends Space>(spaces: readonly S[], parentId: string | null): S[] {
   return spaces.filter((space) => parentOf(spaces, space) === parentId);
 }
 
