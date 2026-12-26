@@ -35,6 +35,8 @@ export interface Space {
   created_at: string;
   updated_at: string;
   rev: number;
+  /** The space it sits inside; null or missing at the top level. */
+  parent_id?: string | null;
 }
 
 export interface SpaceList {
@@ -164,8 +166,11 @@ export interface KuraBackend {
   retry(id: string): Promise<Item>;
   remove(id: string): Promise<void>;
   listSpaces(): Promise<SpaceList>;
-  createSpace(name: string): Promise<Space>;
+  /** A new space, inside `parentId` when given. */
+  createSpace(name: string, parentId?: string | null): Promise<Space>;
   renameSpace(id: string, name: string): Promise<Space>;
+  /** Puts the space inside `parentId`, or at the top level with null. */
+  moveSpace(id: string, parentId: string | null): Promise<Space>;
   /** Removes the space only: its items stay, in the Inbox if they have no other. */
   deleteSpace(id: string): Promise<void>;
   /** Replaces the item's spaces. */

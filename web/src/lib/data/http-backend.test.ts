@@ -396,3 +396,23 @@ describe("HttpBackend settings", () => {
     expect(result).toBe(false);
   });
 });
+
+describe("HttpBackend subspaces", () => {
+  it("moves a space with PATCH parent_id", async () => {
+    const moved = { id: "s", name: "Postres", parent_id: "p", rev: 2, created_at: "x", updated_at: "x" };
+    const { backend, call } = setup(reply(200, { space: moved }));
+
+    const result = await backend.moveSpace("s", "p");
+
+    expect(call().url).toBe("http://pc:8765/api/spaces/s");
+    expect(call().init.method).toBe("PATCH");
+    expect(JSON.parse(String(call().init.body))).toEqual({ parent_id: "p" });
+    expect(result).toEqual(moved);
+  });
+
+  it("explains a move into its own subspace", async () => {
+    const { backend } = setup(reply(409, { error: "cycle" }));
+
+    await expect(backend.moveSpace("s", "child")).rejects.toMatchObject({ code: "cycle" });
+  });
+});

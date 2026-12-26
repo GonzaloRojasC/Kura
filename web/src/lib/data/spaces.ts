@@ -1,6 +1,7 @@
 /** Rules shared by both backends for spaces. */
 
 import { KuraError } from "./errors";
+import type { Space } from "./types";
 
 export const SPACE_NAME_MAX = 60;
 
@@ -15,4 +16,44 @@ export function spaceName(name: string): string {
 /** Case-insensitive name order, as the PC lists them. */
 export function byName(a: { name: string }, b: { name: string }): number {
   return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+}
+
+// Spaces form a tree through `parent_id`. A space whose parent is missing
+// (deleted on another device and not synced yet) counts as top level.
+
+const parentOf = (spaces: readonly Space[], space: Space): string | null =>
+  space.parent_id && spaces.some((other) => other.id === space.parent_id) ? space.parent_id : null;
+
+/** The direct children of `parentId`, or the top level for null, in the given order. */
+export function childrenOf(spaces: readonly Space[], parentId: string | null): Space[] {
+  return spaces.filter((space) => parentOf(spaces, space) === parentId);
+}
+
+/** Whether `id` is `ancestorId` or lies anywhere below it. */
+export function isInside(spaces: readonly Space[], id: string, ancestorId: string): boolean {
+  const byId = new Map(spaces.map((space) => [space.id, space]));
+  const seen = new Set<string>();
+  for (let current: string | null | undefined = id; current; current = byId.get(current)?.parent_id) {
+    if (current === ancestorId) return true;
+    if (seen.has(current)) return false; // a broken tree must not loop forever
+    seen.add(current);
+  }
+  return false;
+}
+
+/** The spaces from the top level down to `id`, inclusive. */
+export function pathOf(spaces: readonly Space[], id: string): Space[] {
+  const byId = new Map(spaces.map((space) => [space.id, space]));
+  const path: Space[] = [];
+  for (let current = byId.get(id); current && !path.includes(current); current = current.parent_id ? byId.get(current.parent_id) : undefined) {
+    path.unshift(current);
+  }
+  return path;
+}
+
+/** The children of a space about to be deleted, moved up to its parent. */
+export function withChildrenUp(spaces: readonly Space[], deletedId: string, stamp: string): Space[] {
+  const deleted = spaces.find((space) => space.id === deletedId);
+  const parent = deleted ? parentOf(spaces, deleted) : null;
+  return spaces.filter((space) => space.parent_id === deletedId).map((space) => ({ ...space, parent_id: parent, updated_at: stamp }));
 }

@@ -6,7 +6,8 @@ import { MemoryStore } from "./memory-store";
 import type { Item, Space } from "./types";
 
 interface Push {
-  space_creates?: { id: string; name: string }[];
+  space_creates?: { id: string; name: string; parent_id?: string | null }[];
+  space_moves?: { id: string; parent_id: string | null }[];
   space_renames?: { id: string; name: string }[];
   captures: { id: string; url: string; space_ids?: string[] }[];
   memberships?: { item_id: string; space_id: string; op: "add" | "remove" }[];
@@ -52,6 +53,7 @@ function fakePc() {
           results: {
             space_creates: byId(body.space_creates),
             space_renames: byId(body.space_renames),
+            space_moves: byId(body.space_moves),
             captures: body.captures.map(({ id, space_ids }) =>
               pc.errors[id] && (pc.errors[id] !== "invalid_space_ids" || space_ids)
                 ? { id, item_id: null, duplicate: false, error: pc.errors[id] }
@@ -364,5 +366,58 @@ describe("filing a shared link", () => {
     expect(pc.pushes[1].captures[0]).toMatchObject({ id: saved.id, url: "https://example.com/shared" });
     expect(pc.pushes[1].captures[0]).not.toHaveProperty("space_ids");
     expect(await store.listQueue()).toEqual([]);
+  });
+});
+
+
+describe("subspaces offline", () => {
+  it("creates a space inside another, moves one, and pushes both", async () => {
+    const { pc, backend } = await setup();
+
+    const cocina = await backend.createSpace("Cocina");
+    const postres = await backend.createSpace("Postres", cocina.id);
+    const dulces = await backend.createSpace("Dulces");
+    await backend.moveSpace(dulces.id, cocina.id);
+    await backend.moveSpace(dulces.id, null);
+    await backend.moveSpace(dulces.id, postres.id);
+
+    expect(postres.parent_id).toBe(cocina.id);
+    const listed = new Map((await backend.listSpaces()).spaces.map((x) => [x.id, x]));
+    expect(listed.get(dulces.id)?.parent_id).toBe(postres.id);
+
+    await backend.sync();
+
+    expect(pc.pushes[0].space_creates).toEqual([
+      { id: cocina.id, name: "Cocina" },
+      { id: postres.id, name: "Postres", parent_id: cocina.id },
+      { id: dulces.id, name: "Dulces" },
+    ]);
+    expect(pc.pushes[0].space_moves).toEqual([
+      { id: dulces.id, parent_id: cocina.id },
+      { id: dulces.id, parent_id: null },
+      { id: dulces.id, parent_id: postres.id },
+    ]);
+  });
+
+  it("refuses to put a space inside itself or its own subspaces", async () => {
+    const { backend } = await setup();
+    const top = await backend.createSpace("A");
+    const child = await backend.createSpace("B", top.id);
+
+    await expect(backend.moveSpace(top.id, child.id)).rejects.toMatchObject({ code: "cycle" });
+    await expect(backend.moveSpace(top.id, top.id)).rejects.toMatchObject({ code: "cycle" });
+  });
+
+  it("moves the subspaces of a deleted space up one level", async () => {
+    const { backend } = await setup();
+    const top = await backend.createSpace("A");
+    const middle = await backend.createSpace("B", top.id);
+    const bottom = await backend.createSpace("C", middle.id);
+
+    await backend.deleteSpace(middle.id);
+
+    const listed = new Map((await backend.listSpaces()).spaces.map((x) => [x.id, x]));
+    expect(listed.has(middle.id)).toBe(false);
+    expect(listed.get(bottom.id)?.parent_id).toBe(top.id);
   });
 });
