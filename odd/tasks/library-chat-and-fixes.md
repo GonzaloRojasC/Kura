@@ -12,7 +12,7 @@ Objective: clean Instagram/Facebook titles, transcribe only the start of long vi
 |---|---|---|---|---|
 | T1 | S1 | inline | done | 622 tests |
 | T2 | S2 | inline | done | 625 tests; real 20-min talk: first 600 s transcribed in 158 s, no audio left |
-| T3 | S3 | inline | pending | worker: LibraryTools + ChatAgent + POST /api/chat |
+| T3 | S3 | inline | done | 653 tests; live on a DB copy: created "Agentes IA", added 2 links, 6.4 s, 10.9k in / 0.8k out |
 | T4 | S3 | inline | pending | web: chat panel, actions, refresh |
 | T5 | S1–S3 | inline | pending | live checks, docs, RDD, install |
 

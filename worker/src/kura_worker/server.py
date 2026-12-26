@@ -53,6 +53,7 @@ log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from .agent import LibraryAgent
+    from .chat import ChatAgent
     from .embeddings import VectorIndex
 
 ALLOWED_ORIGINS = [
@@ -268,6 +269,7 @@ def create_app(
     downloads_dir: Path | None = None,
     vectors: "VectorIndex | None" = None,
     agent: "LibraryAgent | None" = None,
+    chat: "ChatAgent | None" = None,
 ) -> Starlette:
     """Builds the API over `store`. Handlers run store calls in the threadpool."""
     name = computer_name or socket.gethostname()
@@ -640,6 +642,42 @@ def create_app(
             }
         )
 
+    def conversation_of(body: Any) -> list[dict[str, str]] | None:
+        messages = body.get("messages") if isinstance(body, dict) else None
+        if not isinstance(messages, list) or not 0 < len(messages) <= 40:
+            return None
+        clean_messages = []
+        for message in messages:
+            if not isinstance(message, dict):
+                return None
+            role, content = message.get("role"), message.get("content")
+            if role not in ("user", "assistant") or not isinstance(content, str):
+                return None
+            if not content.strip() or len(content) > 2000:
+                return None
+            clean_messages.append({"role": role, "content": content.strip()})
+        return clean_messages if clean_messages[-1]["role"] == "user" else None
+
+    async def chat_reply(request: Request) -> Response:
+        if chat is None:
+            return error("agent_unavailable", 503)
+        messages = conversation_of(await body_of(request))
+        if messages is None:
+            return error("invalid_question", 400)
+        try:
+            reply = await run_in_threadpool(chat.reply, messages)
+        except Exception:
+            log.exception("The library chat could not answer")
+            return error("agent_unavailable", 502)
+        return JSONResponse(
+            {
+                "reply": reply.text,
+                "actions": reply.actions,
+                "provider": reply.provider,
+                "tokens": {"input": reply.input_tokens, "output": reply.output_tokens},
+            }
+        )
+
     async def tag_suggestions(request: Request) -> Response:
         found = await run_in_threadpool(store.tag_suggestions)
         return JSONResponse({"suggestions": found})
@@ -687,6 +725,7 @@ def create_app(
         Route("/api/tags/suggestions", loopback_only(tag_suggestions), methods=["GET"]),
         Route("/api/tags/merge", loopback_only(merge_tags), methods=["POST"]),
         Route("/api/ask", loopback_only(ask), methods=["POST"]),
+        Route("/api/chat", loopback_only(chat_reply), methods=["POST"]),
         Route("/api/tags/dismiss", loopback_only(dismiss_tag), methods=["POST"]),
         Route("/api/pairing/info", loopback_only(pairing_info), methods=["GET"]),
         Route("/api/pairing", loopback_only(create_pairing), methods=["POST"]),

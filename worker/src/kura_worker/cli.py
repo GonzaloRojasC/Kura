@@ -185,6 +185,7 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
         thumbs=thumbs,
         vectors=vectors,
         agent=_build_agent(settings, store, vectors),
+        chat=_build_chat(store, vectors),
     )
     sockets = open_sockets(settings.port, settings.lan)
     # No proxy in front: never let a header change who the client appears to be.
@@ -220,6 +221,12 @@ def _run(settings: Settings, *, with_worker: bool) -> None:
         for close in cleanup:
             close()
         store.close()
+
+
+def _build_chat(store: Store, vectors):
+    from .chat import ChatAgent
+
+    return ChatAgent(store, vectors)
 
 
 def _build_agent(settings: Settings, store: Store, vectors):
