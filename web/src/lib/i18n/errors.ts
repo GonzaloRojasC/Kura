@@ -15,7 +15,6 @@ export const ERRORS = {
   invalidQuestion: "Escribe una pregunta de hasta 500 caracteres.",
   spaceDeleted: "Ese espacio se eliminó.",
   invalidSpace: "Ese espacio no está disponible. Intenta de nuevo.",
-  spaceCycle: "Un espacio no puede ir dentro de sí mismo ni de uno de sus subespacios.",
   notConfigured: "Primero configura la dirección de tu PC y el token del dispositivo en Ajustes.",
   needAddressAndToken: "Hacen falta la dirección de la PC y el token del dispositivo.",
   needAddress: "Primero ingresa la dirección de la PC.",

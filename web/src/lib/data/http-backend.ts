@@ -94,14 +94,9 @@ export class HttpBackend implements KuraBackend {
     return this.request<SpaceList>("GET", "/api/spaces");
   }
 
-  async createSpace(name: string, parentId: string | null = null): Promise<Space> {
-    const body = { name: spaceName(name), id: crypto.randomUUID(), ...(parentId ? { parent_id: parentId } : {}) };
+  async createSpace(name: string): Promise<Space> {
+    const body = { name: spaceName(name), id: crypto.randomUUID() };
     return (await this.request<{ space: Space }>("POST", "/api/spaces", body)).space;
-  }
-
-  async moveSpace(id: string, parentId: string | null): Promise<Space> {
-    const body = { parent_id: parentId };
-    return (await this.request<{ space: Space }>("PATCH", `/api/spaces/${encodeURIComponent(id)}`, body)).space;
   }
 
   async renameSpace(id: string, name: string): Promise<Space> {
@@ -283,7 +278,6 @@ async function failure(response: Response): Promise<KuraError> {
     space_deleted: "space_deleted",
     invalid_space: "invalid_space",
     invalid_space_ids: "invalid_space",
-    cycle: "cycle",
     invalid_vault: "invalid_vault",
     agent_unavailable: "agent_unavailable",
     invalid_question: "invalid_question",

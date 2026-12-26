@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { PcStatus, SpaceList } from "@/lib/data";
-import { childrenOf, isInside } from "@/lib/data/spaces";
 import { ES } from "@/lib/i18n/es";
 import { clockTime, relativeTime } from "@/lib/ui/time";
 
@@ -86,12 +85,11 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices, onAsk = 
     toggle(side, pinned || side.matches(":hover") || side.contains(document.activeElement));
   }, [pinned]);
 
-  const nav = (id: string, label: string, icon: ReactNode, count: number | undefined, strong = false, depth = 0) => (
+  const nav = (id: string, label: string, icon: ReactNode, count: number | undefined, strong = false) => (
     <button
       key={id}
       type="button"
-      className={`k-nav${depth ? " k-nav-sub" : ""}`}
-      style={depth ? { paddingLeft: 12 + depth * 14 } : undefined}
+      className="k-nav"
       aria-current={view === id ? "page" : undefined}
       onClick={() => onView(id)}
       title={label}
@@ -101,22 +99,6 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices, onAsk = 
       {count !== undefined && <span className={`k-count k-fade${strong && count > 0 ? " strong" : ""}`}>{count}</span>}
     </button>
   );
-
-  // Top-level spaces, and the subspaces of the branch being viewed.
-  const tree = (all: SpaceList["spaces"], parentId: string | null, depth: number): ReactNode[] =>
-    childrenOf(all, parentId).flatMap((space) => [
-      nav(
-        space.id,
-        space.name,
-        <span className="k-dot">
-          <i />
-        </span>,
-        space.item_count,
-        false,
-        depth,
-      ),
-      ...(isInside(all, view, space.id) ? tree(all, space.id, depth + 1) : []),
-    ]);
 
   const statusLabel = pausedUntil
     ? ES.pc.paused(clockTime(pausedUntil))
@@ -145,7 +127,16 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices, onAsk = 
       {nav("all", ES.nav.all, <Icon name="all" />, spaces?.all_count)}
       {nav("inbox", ES.nav.inbox, <Icon name="inbox" />, spaces?.inbox_count, true)}
       {(spaces?.spaces.length ?? 0) > 0 && <div className="k-section k-label k-fade">{ES.nav.spacesSection}</div>}
-      {spaces && tree(spaces.spaces, null, 0)}
+      {spaces?.spaces.map((space) =>
+        nav(
+          space.id,
+          space.name,
+          <span className="k-dot">
+            <i />
+          </span>,
+          space.item_count,
+        ),
+      )}
       <div className="k-side-bottom">
         {onAsk && (
           <button type="button" className="k-nav" onClick={onAsk} title={ES.nav.ask}>

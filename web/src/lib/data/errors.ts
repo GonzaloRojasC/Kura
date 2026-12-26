@@ -14,7 +14,6 @@ export type KuraErrorCode =
   | "invalid_name"
   | "space_deleted"
   | "invalid_space"
-  | "cycle"
   | "invalid_vault"
   | "agent_unavailable"
   | "invalid_question"
@@ -58,8 +57,6 @@ export function describeError(error: unknown): string {
         return ERRORS.spaceDeleted;
       case "invalid_space":
         return ERRORS.invalidSpace;
-      case "cycle":
-        return ERRORS.spaceCycle;
       case "agent_unavailable":
         return ERRORS.agentUnavailable;
       case "invalid_question":

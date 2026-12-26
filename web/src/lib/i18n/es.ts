@@ -98,18 +98,13 @@ export const ES = {
   },
   folders: {
     label: "Espacios",
-    meta: (links: number, inside: number) =>
-      [links === 1 ? "1 enlace" : `${links} enlaces`, ...(inside ? [inside === 1 ? "1 subespacio" : `${inside} subespacios`] : [])].join(" · "),
+    meta: (links: number) => (links === 1 ? "1 enlace" : `${links} enlaces`),
     newTop: "Nuevo espacio",
-    newSub: "Nuevo subespacio",
     placeholder: "Nombre",
   },
   space: {
     rename: "Renombrar espacio",
     delete: "Eliminar espacio",
-    move: "Mover",
-    moveTo: "Mover a",
-    top: "Arriba de todo",
     name: "Nombre del espacio",
     save: "Guardar",
     cancel: "Cancelar",

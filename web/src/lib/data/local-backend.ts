@@ -14,7 +14,7 @@ import type { LocalStore, NewQueueEntry, QueueEntry, StoreCommit, StoredThumb } 
 import { parsePairingQr } from "./pairing";
 import { normalizeAddress, type PcSettings } from "./pc-settings";
 import { PREVIEW_TIMEOUT_MS, type LinkPreview } from "./preview";
-import { byName, isInside, spaceName, withChildrenUp } from "./spaces";
+import { byName, spaceName } from "./spaces";
 import { withTimeout } from "./timeout";
 import type {
   CaptureResult,
@@ -104,7 +104,6 @@ interface PushResponse {
     /** The space arrays are absent from a PC that predates them. */
     space_creates?: Answer[];
     space_renames?: Answer[];
-    space_moves?: Answer[];
     space_deletes?: Answer[];
     memberships?: { item_id: string; space_id: string; ok: boolean; error?: string }[];
     captures: { id: string; item_id: string | null; duplicate: boolean; error?: string }[];
@@ -441,26 +440,12 @@ export class LocalBackend implements KuraBackend {
     };
   }
 
-  async createSpace(name: string, parentId: string | null = null): Promise<Space> {
+  async createSpace(name: string): Promise<Space> {
     const stamp = this.now().toISOString();
-    const parent = parentId ? (await this.requireSpace(parentId)).id : null;
-    const space: Space = { id: this.newId(), name: spaceName(name), created_at: stamp, updated_at: stamp, rev: 0, parent_id: parent };
-    const entry = { kind: "space_create" as const, id: space.id, name: space.name, ...(parent ? { parent_id: parent } : {}) };
-    await this.store.commit({ putSpaces: [space], enqueue: [entry] });
+    const space: Space = { id: this.newId(), name: spaceName(name), created_at: stamp, updated_at: stamp, rev: 0 };
+    await this.store.commit({ putSpaces: [space], enqueue: [{ kind: "space_create", id: space.id, name: space.name }] });
     this.announce({ rev: 0, items: [], deleted: [], spaces: [space] });
     return space;
-  }
-
-  async moveSpace(id: string, parentId: string | null): Promise<Space> {
-    const space = await this.requireSpace(id);
-    if (parentId !== null) {
-      await this.requireSpace(parentId);
-      if (isInside(await this.store.listSpaces(), parentId, id)) throw new KuraError("cycle", "cycle", 409);
-    }
-    const next: Space = { ...space, parent_id: parentId, updated_at: this.now().toISOString() };
-    await this.store.commit({ putSpaces: [next], enqueue: [{ kind: "space_move", id, parent_id: parentId }] });
-    this.announce({ rev: 0, items: [], deleted: [], spaces: [next] });
-    return next;
   }
 
   async renameSpace(id: string, name: string): Promise<Space> {
@@ -473,14 +458,12 @@ export class LocalBackend implements KuraBackend {
 
   async deleteSpace(id: string): Promise<void> {
     await this.requireSpace(id);
-    const { items, children } = await this.exclusive(async () => {
+    const items = await this.exclusive(async () => {
       const changed = without(await this.store.listItems(), new Set([id]));
-      // Its subspaces move up one level here too; the PC does the same.
-      const moved = withChildrenUp(await this.store.listSpaces(), id, this.now().toISOString());
-      await this.store.commit({ put: changed, putSpaces: moved, removeSpaces: [id], enqueue: [{ kind: "space_delete", id }] });
-      return { items: changed, children: moved };
+      await this.store.commit({ put: changed, removeSpaces: [id], enqueue: [{ kind: "space_delete", id }] });
+      return changed;
     });
-    this.announce({ rev: 0, items, deleted: [], spaces: children, deleted_spaces: [id] });
+    this.announce({ rev: 0, items, deleted: [], spaces: [], deleted_spaces: [id] });
   }
 
   async setItemSpaces(itemId: string, spaceIds: string[]): Promise<Item> {
@@ -722,10 +705,9 @@ export class LocalBackend implements KuraBackend {
     const body = {
       ...optional(
         "space_creates",
-        queue.flatMap((e) => (e.kind === "space_create" ? [{ id: e.id, name: e.name, ...(e.parent_id ? { parent_id: e.parent_id } : {}) }] : [])),
+        queue.flatMap((e) => (e.kind === "space_create" ? [{ id: e.id, name: e.name }] : [])),
       ),
       ...optional("space_renames", queue.flatMap((e) => (e.kind === "space_rename" ? [{ id: e.id, name: e.name }] : []))),
-      ...optional("space_moves", queue.flatMap((e) => (e.kind === "space_move" ? [{ id: e.id, parent_id: e.parent_id }] : []))),
       captures: captures.map((entry) => ({ ...carried(entry), ...previewFields(saved.get(entry.id)) })),
       ...optional(
         "memberships",
@@ -753,19 +735,23 @@ export class LocalBackend implements KuraBackend {
       for (const result of again.results.captures) results.set(result.id, result);
     }
 
-    const { space_creates = [], space_renames = [], space_moves = [], space_deletes = [], memberships = [] } = response.results;
+    const { space_creates = [], space_renames = [], space_deletes = [], memberships = [] } = response.results;
     const acked = {
       retry: new Set(response.results.retries.map((r) => r.id)),
       delete: new Set(response.results.deletes.map((r) => r.id)),
       space_create: new Set(space_creates.map((r) => r.id)),
       space_rename: new Set(space_renames.map((r) => r.id)),
-      space_move: new Set(space_moves.map((r) => r.id)),
       space_delete: new Set(space_deletes.map((r) => r.id)),
       membership: new Set(memberships.map((r) => `${r.item_id} ${r.space_id}`)),
     };
     const dequeue: number[] = [];
     const replaced: Tombstone[] = [];
     for (const entry of queue) {
+      if (entry.kind === "space_move") {
+        // Queued while spaces could nest; spaces are one level now, so it is dropped.
+        dequeue.push(entry.seq);
+        continue;
+      }
       if (entry.kind !== "capture") {
         // Answered is done, refused or not: the pull shows what the PC holds.
         const key = entry.kind === "membership" ? `${entry.item_id} ${entry.space_id}` : entry.id;
@@ -819,22 +805,7 @@ export class LocalBackend implements KuraBackend {
       };
       await this.store.commit(change);
     });
-    const refusedMoves = new Set(space_moves.filter((r) => !r.ok).map((r) => r.id));
-    if (refusedMoves.size > 0) await this.restoreParents(refusedMoves);
     return { replaced, refused: [...refusedSpaces], next };
-  }
-
-  /** A move the PC refused: take the PC's parent back, since no pull brings an unchanged space. */
-  private async restoreParents(ids: Set<string>): Promise<void> {
-    try {
-      const { spaces } = await this.pc<{ spaces: Space[] }>("GET", "/api/spaces");
-      const parents = new Map(spaces.map((space) => [space.id, space.parent_id ?? null]));
-      const local = (await this.store.listSpaces()).filter((space) => ids.has(space.id));
-      const restored = local.map((space) => ({ ...space, parent_id: parents.get(space.id) ?? null }));
-      if (restored.length > 0) await this.store.commit({ putSpaces: restored });
-    } catch {
-      // Offline again: the tree still shows every space (cycles show at the top) until the next sync.
-    }
   }
 
   private async requireSettings(): Promise<PcSettings> {

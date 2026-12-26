@@ -107,8 +107,7 @@ create table if not exists spaces (
   name text not null,
   created_at text not null,
   updated_at text not null,
-  rev integer not null,
-  parent_id text
+  rev integer not null
 );
 create index if not exists spaces_rev_idx on spaces (rev);
 
@@ -199,7 +198,9 @@ create virtual table if not exists items_fts using fts5(
 );
 """
 
-SPACE_COLUMNS = "id, name, created_at, updated_at, rev, parent_id"
+# Libraries from the subspaces trial keep an unused `parent_id` column: spaces are
+# one level, so it is never read.
+SPACE_COLUMNS = "id, name, created_at, updated_at, rev"
 
 # The `space` filter's value for items that belong to no space.
 INBOX = "inbox"
@@ -242,10 +243,6 @@ def _newly_followed(url: str, saved_source: str, source: str) -> bool:
 
 class SpaceNotFoundError(LookupError):
     pass
-
-
-class SpaceCycleError(ValueError):
-    """A space cannot go inside itself or one of its own subspaces."""
 
 
 class SpaceDeletedError(Exception):
@@ -312,7 +309,6 @@ class Store:
         self._conn.execute("pragma foreign_keys = on")
         self._conn.executescript(SCHEMA)
         self._add_pairing_key_column()
-        self._add_space_parent_column()
         self._conn.execute(
             "insert or ignore into meta (key, value) values ('pc_id', ?)",
             (uuid.uuid4().hex,),
@@ -325,13 +321,6 @@ class Store:
 
     def now(self) -> str:
         return iso(self.clock())
-
-    def _add_space_parent_column(self) -> None:
-        """For libraries whose spaces predate subspaces: all stay at the top."""
-        with self.write() as conn:
-            columns = conn.execute("pragma table_info(spaces)").fetchall()
-            if "parent_id" not in {column["name"] for column in columns}:
-                conn.execute("alter table spaces add column parent_id text")
 
     def _add_pairing_key_column(self) -> None:
         """For libraries whose pairing table predates the QR's key."""
@@ -983,11 +972,10 @@ class Store:
     # -- spaces and memberships ---------------------------------------------
 
     def create_space(
-        self, name: str, space_id: str | None = None, parent_id: str | None = None
+        self, name: str, space_id: str | None = None
     ) -> tuple[dict[str, Any], bool]:
         """The space and whether it is new; an existing id is returned unchanged.
 
-        A parent that is not there (deleted meanwhile) makes a top-level space.
         Raises SpaceDeletedError.
         """
         space_id = space_id or str(uuid.uuid4())
@@ -997,45 +985,13 @@ class Store:
             existing = self._space(conn, space_id)
             if existing is not None:
                 return existing, False
-            if parent_id is not None and self._space(conn, parent_id) is None:
-                parent_id = None
             now = self.now()
             conn.execute(
-                "insert into spaces (id, name, created_at, updated_at, rev, parent_id)"
-                " values (?, ?, ?, ?, ?, ?)",
-                (space_id, clean(name), now, now, self.next_rev(conn), parent_id),
+                "insert into spaces (id, name, created_at, updated_at, rev)"
+                " values (?, ?, ?, ?, ?)",
+                (space_id, clean(name), now, now, self.next_rev(conn)),
             )
             return self._space(conn, space_id), True
-
-    def move_space(self, space_id: str, parent_id: str | None) -> dict[str, Any]:
-        """Puts the space inside `parent_id`, or at the top with None.
-
-        Raises SpaceNotFoundError (the space or the parent), SpaceDeletedError
-        or SpaceCycleError.
-        """
-        with self.write() as conn:
-            space = self._space(conn, space_id)
-            if space is None:
-                if self._space_tombstoned(conn, space_id):
-                    raise SpaceDeletedError(space_id)
-                raise SpaceNotFoundError(space_id)
-            if parent_id is not None:
-                if self._space(conn, parent_id) is None:
-                    raise SpaceNotFoundError(parent_id)
-                # Walk up from the new parent: meeting the space itself is a cycle.
-                ancestor: str | None = parent_id
-                while ancestor is not None:
-                    if ancestor == space_id:
-                        raise SpaceCycleError(space_id)
-                    row = self._space(conn, ancestor)
-                    ancestor = row["parent_id"] if row else None
-            if space["parent_id"] == parent_id:
-                return space
-            conn.execute(
-                "update spaces set parent_id = ?, updated_at = ?, rev = ? where id = ?",
-                (parent_id, self.now(), self.next_rev(conn), space_id),
-            )
-            return self._space(conn, space_id)
 
     def rename_space(self, space_id: str, name: str | None) -> dict[str, Any]:
         """Renames the space; with no name it only checks that it is there.
@@ -1067,17 +1023,6 @@ class Store:
             conn.execute("delete from item_spaces where space_id = ?", (space_id,))
             for member in members:
                 self._touch_item(conn, member["item_id"])
-            # Its subspaces move up one level; each change reaches the phone.
-            parent = self._space(conn, space_id)["parent_id"]
-            children = conn.execute(
-                "select id from spaces where parent_id = ?", (space_id,)
-            ).fetchall()
-            for child in children:
-                conn.execute(
-                    "update spaces set parent_id = ?, updated_at = ?, rev = ?"
-                    " where id = ?",
-                    (parent, self.now(), self.next_rev(conn), child["id"]),
-                )
             conn.execute("delete from spaces where id = ?", (space_id,))
             conn.execute(
                 "insert into space_tombstones (id, rev) values (?, ?)",

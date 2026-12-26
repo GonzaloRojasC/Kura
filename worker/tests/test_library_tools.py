@@ -74,7 +74,7 @@ def test_list_spaces_counts_links(store, lib):
     listed = lib.list_spaces()
 
     assert listed["spaces"] == [
-        {"id": listed["spaces"][0]["id"], "name": "Uno", "links": 1, "parent": None}
+        {"id": listed["spaces"][0]["id"], "name": "Uno", "links": 1}
     ]
     assert listed["inbox"] == 1
 
@@ -120,41 +120,3 @@ def test_an_empty_query_lists_the_newest_links_of_a_space(store):
     found = lib.search("", space=space["id"])
 
     assert [f["id"] for f in found] == [link]
-
-
-def test_spaces_can_be_made_inside_others_and_moved(store):
-    lib = LibraryTools(store, None)
-    cocina = lib.create_space("Cocina")
-
-    postres = lib.create_space("Postres", parent="Cocina")
-    dulces = lib.create_space("Dulces")
-    lib.move_space("Dulces", "Cocina")
-
-    listed = {s["name"]: s for s in lib.list_spaces()["spaces"]}
-    assert postres["parent"] == "Cocina"
-    assert listed["Postres"]["parent"] == "Cocina"
-    assert listed["Dulces"]["parent"] == "Cocina"
-    assert listed["Cocina"]["parent"] is None
-    assert lib.actions[-1] == {"type": "space_moved", "space": "Dulces", "to": "Cocina"}
-    with pytest.raises(ToolError):
-        lib.move_space("Cocina", "Dulces")  # inside its own subspace
-    assert dulces["id"] != cocina["id"]
-
-
-def test_creating_an_existing_space_inside_a_parent_moves_it_there(store):
-    lib = LibraryTools(store, None)
-    lib.create_space("Cocina")
-    lib.create_space("Postres")
-
-    again = lib.create_space("Postres", parent="Cocina")
-
-    listed = {s["name"]: s for s in lib.list_spaces()["spaces"]}
-    assert listed["Postres"]["parent"] == "Cocina"
-    assert again["parent"] == "Cocina"
-    assert lib.actions[-1] == {
-        "type": "space_moved",
-        "space": "Postres",
-        "to": "Cocina",
-    }
-    with pytest.raises(ToolError):
-        lib.create_space("Postres", parent="No existe")

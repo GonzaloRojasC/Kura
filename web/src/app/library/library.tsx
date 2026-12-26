@@ -20,7 +20,6 @@ import {
   type SyncChanges,
 } from "@/lib/data";
 
-import { pathOf } from "@/lib/data/spaces";
 import { ES } from "@/lib/i18n/es";
 import { topTags } from "@/lib/ui/tags";
 import { inWindow, type TimeWindow } from "@/lib/ui/time";
@@ -306,9 +305,7 @@ export function Library() {
     setSource(null);
     setTag(null);
   };
-  const createSpace = (name: string, parentId: string | null = null) => changeSpaces(() => getBackend().createSpace(name, parentId));
-  const crumbs = selectedSpace ? pathOf(known, selectedSpace.id).slice(0, -1) : [];
-  const folderParent = view === "all" ? null : selectedSpace ? selectedSpace.id : undefined;
+  const createSpace = (name: string) => changeSpaces(() => getBackend().createSpace(name));
   const closePanel = () => setPanel(null);
 
   const main = useRef<HTMLElement>(null);
@@ -474,26 +471,12 @@ export function Library() {
           </div>
           <header className="k-header">
             <div style={{ minWidth: 0 }}>
-              {crumbs.length > 0 && (
-                <nav className="k-crumbs" aria-label={ES.folders.label}>
-                  {crumbs.map((space) => (
-                    <span key={space.id} style={{ display: "contents" }}>
-                      <button type="button" onClick={() => goTo(space.id)}>
-                        {space.name}
-                      </button>
-                      <span aria-hidden="true">/</span>
-                    </span>
-                  ))}
-                </nav>
-              )}
               <ViewTitle text={title} />
               <p className="k-sub">{view === "all" ? ES.header.allSubtitle : ES.header.count(shown.length)}</p>
               {selectedSpace && (
                 <SpaceActions
                   key={selectedSpace.id}
                   space={selectedSpace}
-                  spaces={known}
-                  onMove={(parentId) => void changeSpaces(() => getBackend().moveSpace(selectedSpace.id, parentId))}
                   onRename={(name) => changeSpaces(() => getBackend().renameSpace(selectedSpace.id, name))}
                   onDelete={() => void changeSpaces(() => getBackend().deleteSpace(selectedSpace.id))}
                 />
@@ -523,9 +506,7 @@ export function Library() {
             />
           )}
 
-          {folderParent !== undefined && !searching && (
-            <Folders spaces={known} parentId={folderParent} onOpen={goTo} onCreate={createSpace} />
-          )}
+          {view === "all" && !searching && <Folders spaces={known} onOpen={goTo} onCreate={createSpace} />}
 
           <Filters
             sources={sources}
@@ -614,7 +595,6 @@ export function Library() {
         <Panel title={ES.spacesPanel.title} onClose={closePanel}>
           <SpacesList
             spaces={known}
-            view={view}
             onView={(next) => {
               goTo(next);
               closePanel();

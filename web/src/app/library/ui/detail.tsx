@@ -12,6 +12,7 @@ import { confirmAction } from "./confirm";
 import { Icon } from "./icons";
 import { useThumb } from "./thumb";
 import { gsap, isPhoneLayout, prefersReducedMotion, useGSAP } from "./motion";
+import { NewSpaceSheet } from "./new-space";
 
 interface DetailProps {
   item: Item;
@@ -72,6 +73,7 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
   const toggle = (id: string) =>
     onSpaces(item.id, item.space_ids.includes(id) ? item.space_ids.filter((other) => other !== id) : [...item.space_ids, id]);
   const [naming, setNaming] = useState(false);
+  const [sheet, setSheet] = useState(false);
   const [draft, setDraft] = useState("");
   const addSpace = (event: FormEvent) => {
     event.preventDefault();
@@ -168,7 +170,7 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
                   />
                 </form>
               ) : (
-                <button type="button" className="k-chip k-chip-add" disabled={busy} onClick={() => setNaming(true)} aria-label={ES.detail.newSpace} title={ES.detail.newSpace}>
+                <button type="button" className="k-chip k-chip-add" disabled={busy} onClick={() => (isPhoneLayout() ? setSheet(true) : setNaming(true))} aria-label={ES.detail.newSpace} title={ES.detail.newSpace}>
                   <Icon name="plus" className="size-[14px]" />
                 </button>
               )}
@@ -206,6 +208,15 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
           </div>
         </div>
       </div>
+      {sheet && (
+        <NewSpaceSheet
+          onCreate={async (name) => {
+            onNewSpace(item.id, name);
+            return true;
+          }}
+          onClose={() => setSheet(false)}
+        />
+      )}
     </div>
   );
 }

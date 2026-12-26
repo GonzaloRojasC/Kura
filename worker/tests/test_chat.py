@@ -37,7 +37,6 @@ def test_the_tools_act_on_the_library(store):
         "list_spaces",
         "create_space",
         "rename_space",
-        "move_space",
         "add_to_space",
         "remove_from_space",
     }

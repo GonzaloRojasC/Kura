@@ -11,7 +11,8 @@ export type QueueEntry =
   | { seq: number; kind: "capture"; id: string; url: string; captured_from: string; captured_at: string }
   | { seq: number; kind: "retry"; id: string }
   | { seq: number; kind: "delete"; id: string }
-  | { seq: number; kind: "space_create"; id: string; name: string; parent_id?: string | null }
+  | { seq: number; kind: "space_create"; id: string; name: string }
+  /** Left in queues from when spaces could nest; dropped on the next push. */
   | { seq: number; kind: "space_move"; id: string; parent_id: string | null }
   | { seq: number; kind: "space_rename"; id: string; name: string }
   | { seq: number; kind: "space_delete"; id: string }

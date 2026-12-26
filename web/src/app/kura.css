@@ -442,16 +442,10 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
 .k-folder.new svg { grid-row: auto; color: var(--muted); }
 .k-folder.new .k-folder-name { font-weight: 500; }
 .k-folder-input { background: transparent; border: 0; outline: none; color: var(--text); font-size: 14px; min-width: 0; }
-.k-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
-.k-crumbs button { color: var(--muted); }
-.k-crumbs button:hover { color: var(--text); }
 @media (max-width: 767px) {
   .k-folders { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .k-folder { padding: 10px 12px; }
 }
-.k-move { position: relative; }
-.k-move select { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.k-nav-sub { font-size: 13px; }
 .k-folder.new .k-folder-name { white-space: normal; overflow: visible; }
 
 /* Chat bar (desktop): opens beside the sidebar and pushes the library */

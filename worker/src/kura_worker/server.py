@@ -41,7 +41,6 @@ from .store import (
     PREVIEW_COLUMNS,
     ItemNotFoundError,
     NotFailedError,
-    SpaceCycleError,
     SpaceDeletedError,
     SpaceNotFoundError,
     Store,
@@ -76,7 +75,6 @@ MAX_SPACE_NAME = 60
 SPACE_PUSH_KEYS = (
     "space_creates",
     "space_renames",
-    "space_moves",
     "memberships",
     "space_deletes",
 )
@@ -498,15 +496,10 @@ def create_app(
             space_id = _valid_uuid(space_id)
             if space_id is None:
                 return error("invalid_id", 400)
-        parent_id = body.get("parent_id")
-        if parent_id is not None:
-            parent_id = _valid_uuid(parent_id)
-            if parent_id is None:
-                return error("invalid_parent", 400)
 
         def create() -> Response:
             with store.read():  # so it cannot be deleted before it is answered
-                space, created = store.create_space(name, space_id, parent_id)
+                space, created = store.create_space(name, space_id)
                 return space_response(space, 201 if created else 200)
 
         try:
@@ -515,34 +508,21 @@ def create_app(
             return error("space_deleted", 409)
 
     async def rename_space(request: Request) -> Response:
-        """Renames the space, moves it (`parent_id`, null for the top), or both."""
-        body = await body_of(request) or {}
-        moving = "parent_id" in body
-        name = _space_name(body.get("name")) if "name" in body else None
-        if ("name" in body and name is None) or ("name" not in body and not moving):
+        name = _space_name((await body_of(request) or {}).get("name"))
+        if name is None:
             return error("invalid_name", 400)
-        parent_id = body.get("parent_id")
-        if parent_id is not None:
-            parent_id = _valid_uuid(parent_id)
-            if parent_id is None:
-                return error("invalid_parent", 400)
         space_id = _valid_uuid(request.path_params["id"])
         if space_id is None:
             return error("not_found", 404)
 
         def change() -> Response:
             with store.read():
-                space = store.rename_space(space_id, name)
-                if moving:
-                    space = store.move_space(space_id, parent_id)
-                return space_response(space)
+                return space_response(store.rename_space(space_id, name))
 
         try:
             return await run_in_threadpool(change)
         except (SpaceNotFoundError, SpaceDeletedError):
             return error("not_found", 404)
-        except SpaceCycleError:
-            return error("cycle", 409)
 
     async def delete_space(request: Request) -> Response:
         space_id = _valid_uuid(request.path_params["id"])
@@ -930,7 +910,6 @@ def _apply_push(
     """
     space_create_results = [_create_space(store, e) for e in spaces["space_creates"]]
     space_rename_results = _rename_spaces(store, spaces["space_renames"])
-    space_move_results = _move_spaces(store, spaces["space_moves"])
 
     changes = [_membership(e) for e in spaces["memberships"]]
     final = {(item_id, space_id): op for item_id, space_id, op in filter(None, changes)}
@@ -983,7 +962,6 @@ def _apply_push(
     return {
         "space_creates": space_create_results,
         "space_renames": space_rename_results,
-        "space_moves": space_move_results,
         "captures": capture_results,
         "memberships": membership_results,
         "retries": retry_results,
@@ -1011,8 +989,7 @@ def _create_space(store: Store, entry: dict[str, Any]) -> dict[str, Any]:
         problem = "invalid_name"
     else:
         try:
-            parent = entry.get("parent_id")
-            store.create_space(name, space_id, _valid_uuid(parent) if parent else None)
+            store.create_space(name, space_id)
         except SpaceDeletedError:
             problem = "space_deleted"
     return _result({"id": _echo(entry.get("id"))}, problem)
@@ -1035,39 +1012,6 @@ def _rename_spaces(store: Store, entries: list[dict]) -> list[dict[str, Any]]:
                 problem = "not_found"
             except SpaceDeletedError:
                 problem = "space_deleted"
-        results.append(_result({"id": _echo(entry.get("id"))}, problem))
-    return results
-
-
-def _move_spaces(store: Store, entries: list[dict]) -> list[dict[str, Any]]:
-    """Of several moves of one space only the last is applied, like renames."""
-    moves = []
-    for entry in entries:
-        parent = entry.get("parent_id")
-        moves.append(
-            (
-                _valid_uuid(entry.get("id")),
-                parent,
-                parent is None or bool(_valid_uuid(parent)),
-            )
-        )
-    final = {space_id: parent for space_id, parent, ok in moves if space_id and ok}
-    results = []
-    for entry, (space_id, _, valid_parent) in zip(entries, moves, strict=True):
-        problem = None
-        if space_id is None:
-            problem = "invalid_id"
-        elif not valid_parent:
-            problem = "invalid_parent"
-        else:
-            try:
-                store.move_space(space_id, final[space_id])
-            except SpaceNotFoundError:
-                problem = "not_found"
-            except SpaceDeletedError:
-                problem = "space_deleted"
-            except SpaceCycleError:
-                problem = "cycle"
         results.append(_result({"id": _echo(entry.get("id"))}, problem))
     return results
 
