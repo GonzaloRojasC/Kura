@@ -46,12 +46,15 @@ class LocalWhisper:
         self._factory = factory
         self._has_gpu = has_gpu
         self._model = None
+        self._on_gpu = False
         self._lock = threading.Lock()
 
     def _load(self, gpu: bool):
         device, compute = ("cuda", "float16") if gpu else ("cpu", "int8")
         self._dir.mkdir(parents=True, exist_ok=True)
+        self._model = None
         self._model = self._factory(self._name, device, compute, str(self._dir))
+        self._on_gpu = gpu
         log.info("Whisper %s loaded on %s", self._name, device)
 
     def _run(self, audio: Path) -> Transcript:
@@ -64,14 +67,28 @@ class LocalWhisper:
             if self._model is None and self._has_gpu():
                 try:
                     self._load(True)
-                    return self._run(audio)
-                except Exception as error:  # noqa: BLE001 - any GPU trouble: use the CPU from now on
-                    log.warning("Whisper on the GPU failed (%s); using the CPU", error)
-                    self._model = None
+                except Exception as error:  # noqa: BLE001 - a GPU that cannot load: use the CPU
+                    log.warning(
+                        "Whisper could not load on the GPU (%s); using the CPU", error
+                    )
                     self._has_gpu = lambda: False
             if self._model is None:
                 self._load(False)
-            return self._run(audio)
+            try:
+                return self._run(audio)
+            except RuntimeError as error:
+                if not (self._on_gpu and _is_gpu_error(error)):
+                    raise
+                # Missing CUDA libraries or no memory left: the CPU from now on.
+                log.warning("Whisper on the GPU failed (%s); using the CPU", error)
+                self._has_gpu = lambda: False
+                self._load(False)
+                return self._run(audio)
+
+
+def _is_gpu_error(error: Exception) -> bool:
+    text = str(error).lower()
+    return any(word in text for word in ("cuda", "cublas", "cudnn", "out of memory"))
 
 
 GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"

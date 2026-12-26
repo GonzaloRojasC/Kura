@@ -178,3 +178,49 @@ def test_falls_back_to_the_cpu_when_the_gpu_model_cannot_load(tmp_path):
     assert whisper.transcribe(tmp_path / "a.m4a").text == "hola mundo"
     whisper.transcribe(tmp_path / "b.m4a")
     assert made == ["cuda", "cpu"]  # the GPU is not tried again
+
+
+class FlakyGpuModel(FakeModel):
+    """Works once on the GPU, then runs out of memory."""
+
+    def __init__(self, device):
+        super().__init__(device)
+        self.runs = 0
+
+    def transcribe(self, path, vad_filter):
+        self.runs += 1
+        if self.device == "cuda" and self.runs > 1:
+            raise RuntimeError("CUDA failed with error out of memory")
+        return super().transcribe(path, vad_filter)
+
+
+def test_moves_to_the_cpu_when_the_gpu_fails_after_working(tmp_path):
+    made = []
+
+    def factory(name, device, compute, root):
+        made.append(device)
+        return FlakyGpuModel(device)
+
+    whisper = LocalWhisper(tmp_path / "models", factory=factory, has_gpu=lambda: True)
+
+    whisper.transcribe(tmp_path / "a.m4a")
+    assert whisper.transcribe(tmp_path / "b.m4a").text == "hola mundo"
+    assert made == ["cuda", "cpu"]
+
+
+def test_bad_audio_on_the_gpu_is_raised_and_keeps_the_gpu(tmp_path):
+    made = []
+
+    def factory(name, device, compute, root):
+        made.append(device)
+        return FakeModel(
+            device, RuntimeError("Invalid data found when processing input")
+        )
+
+    whisper = LocalWhisper(tmp_path / "models", factory=factory, has_gpu=lambda: True)
+
+    with pytest.raises(RuntimeError, match="Invalid data"):
+        whisper.transcribe(tmp_path / "a.m4a")
+    with pytest.raises(RuntimeError, match="Invalid data"):
+        whisper.transcribe(tmp_path / "b.m4a")
+    assert made == ["cuda"]
