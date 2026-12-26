@@ -149,6 +149,17 @@ export const ES = {
     tokens: (n: number) => `${n} tokens`,
     newChat: "Nueva conversación",
     incomplete: "No pude terminar, pero ya hice estos cambios:",
+    open: "Abrir chat",
+    close: "Cerrar chat",
+    sources: "Fuentes",
+    copy: "Copiar",
+    copied: "Copiado",
+    you: "Vos",
+    suggestions: [
+      "¿Qué guardé esta semana?",
+      "Ordená mi Inbox en espacios",
+      "Resumime lo que tengo de IA",
+    ],
   },
   tags: {
     title: "ETIQUETAS",

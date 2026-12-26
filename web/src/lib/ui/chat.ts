@@ -7,7 +7,9 @@ export function describeAction(action: ChatAction): string {
   const links = (n: number) => (n === 1 ? "1 enlace" : `${n} enlaces`);
   switch (action.type) {
     case "space_created":
-      return `Creó el espacio ${action.space}`;
+      return action.parent ? `Creó el espacio ${action.space} dentro de ${action.parent}` : `Creó el espacio ${action.space}`;
+    case "space_moved":
+      return action.to ? `Movió ${action.space} a ${action.to}` : `Movió ${action.space} arriba de todo`;
     case "space_renamed":
       return `Renombró ${action.from} a ${action.space}`;
     case "links_added":

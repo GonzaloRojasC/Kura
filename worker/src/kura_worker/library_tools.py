@@ -30,6 +30,8 @@ class LibraryTools:
         self._vectors = vectors
         # What changed, for the person reading the chat.
         self.actions: list[dict[str, Any]] = []
+        # Links the tools showed the model, by id: the only ones it may cite.
+        self.seen: dict[str, dict[str, Any]] = {}
 
     # -- reading ------------------------------------------------------------
 
@@ -46,12 +48,15 @@ class LibraryTools:
         else:
             found = self._store.list_items(query, limit, space_id)
         names = self._space_names()
+        for item in found[:limit]:
+            self._see(item)
         return [self._brief(item, names) for item in found[:limit]]
 
     def get_link(self, link_id: str) -> dict[str, Any]:
         item = self._store.get_item(link_id)
         if item is None:
             raise ToolError(f"no link with id {link_id}")
+        self._see(item)
         names = self._space_names()
         text = self._store.get_content(link_id) or ""
         return {
@@ -189,6 +194,30 @@ class LibraryTools:
         if found is None:
             raise ToolError(f"no space named {ref!r}; call list_spaces")
         return found
+
+    def sources(self, ids: Sequence[str]) -> list[dict[str, Any]]:
+        """The seen links among `ids`, once each, in the order given."""
+        listed = dict.fromkeys(i for i in ids if i in self.seen)
+        return [self.seen[i] for i in listed]
+
+    def named_in(self, text: str, limit: int = 8) -> list[dict[str, Any]]:
+        """Seen links whose title the text names, in the order it names them."""
+        lowered = text.casefold()
+        found = []
+        for link in self.seen.values():
+            title = (link["title"] or "").strip().casefold()
+            at = lowered.find(title) if len(title) >= 8 else -1
+            if at >= 0:
+                found.append((at, link))
+        return [link for _, link in sorted(found, key=lambda pair: pair[0])][:limit]
+
+    def _see(self, item: dict[str, Any]) -> None:
+        self.seen[item["id"]] = {
+            "id": item["id"],
+            "title": item.get("title") or item.get("url"),
+            "url": item.get("canonical_url") or item.get("url"),
+            "source": item.get("source"),
+        }
 
     def _space_filter(self, space: str | None) -> str | None:
         if not space:

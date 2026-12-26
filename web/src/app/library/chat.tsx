@@ -1,30 +1,82 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
-import { describeError, type ChatAction, type ChatMessage, type HttpBackend } from "@/lib/data";
+import { describeError, type ChatAction, type ChatMessage, type ChatSource, type HttpBackend } from "@/lib/data";
 import { ES } from "@/lib/i18n/es";
 import { describeAction, historyForRequest } from "@/lib/ui/chat";
 
-type Turn = ChatMessage & { actions?: ChatAction[]; tokens?: number };
+import { Icon, SourceIcon } from "./ui/icons";
+import { gsap, prefersReducedMotion, useGSAP } from "./ui/motion";
 
-/** Desktop only: a chat whose model searches the library and organizes spaces. */
-export function ChatPanel({ backend, onChanged }: { backend: HttpBackend; onChanged: () => void }) {
+type Turn = ChatMessage & { actions?: ChatAction[]; sources?: ChatSource[]; tokens?: number };
+
+interface ChatDockProps {
+  backend: HttpBackend;
+  open: boolean;
+  onClose: () => void;
+  /** The library changed: reload it. */
+  onChanged: () => void;
+  /** Open a cited link's detail. */
+  onOpenLink: (id: string) => void;
+}
+
+const WIDTH = 380;
+
+/**
+ * Desktop only: a chat bar beside the sidebar whose model searches the library
+ * and organizes spaces. It stays mounted while closed, so the conversation is kept.
+ */
+export function ChatDock({ backend, open, onClose, onChanged, onOpenLink }: ChatDockProps) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const [copied, setCopied] = useState<number | null>(null);
+  const dock = useRef<HTMLElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+
+  useGSAP(
+    () => {
+      const node = dock.current;
+      if (!node) return;
+      const duration = prefersReducedMotion() ? 0 : 0.32;
+      gsap.to(node, {
+        width: open ? WIDTH : 0,
+        marginRight: open ? 0 : -12, // takes back the gap of the closed bar
+        opacity: open ? 1 : 0,
+        duration,
+        ease: "power3.out",
+        onStart: () => {
+          if (open) node.hidden = false;
+        },
+        onComplete: () => {
+          if (open) input.current?.focus();
+          else node.hidden = true;
+        },
+      });
+    },
+    { dependencies: [open] },
+  );
 
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+    log.current?.scrollTo({ top: log.current.scrollHeight, behavior: "smooth" });
   }, [turns, busy]);
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const text = draft.trim();
-    if (!text || busy) return;
-    const next: Turn[] = [...turns, { role: "user", content: text }];
+  // The last message slides in.
+  useGSAP(
+    () => {
+      const last = log.current?.querySelector(".k-msg:last-of-type");
+      if (last && !prefersReducedMotion()) gsap.from(last, { y: 8, opacity: 0, duration: 0.25, ease: "power2.out" });
+    },
+    { dependencies: [turns.length], scope: log },
+  );
+
+  const send = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || busy) return;
+    const next: Turn[] = [...turns, { role: "user", content: trimmed }];
     setTurns(next);
     setDraft("");
     setBusy(true);
@@ -34,7 +86,7 @@ export function ChatPanel({ backend, onChanged }: { backend: HttpBackend; onChan
       const reply = await backend.chat(history);
       const tokens = (reply.tokens.input ?? 0) + (reply.tokens.output ?? 0);
       const content = reply.incomplete ? ES.ask.incomplete : reply.reply;
-      setTurns([...next, { role: "assistant", content, actions: reply.actions, tokens }]);
+      setTurns([...next, { role: "assistant", content, actions: reply.actions, sources: reply.sources ?? [], tokens }]);
       if (reply.actions.length > 0) onChanged();
     } catch (reason) {
       setError(describeError(reason));
@@ -43,57 +95,124 @@ export function ChatPanel({ backend, onChanged }: { backend: HttpBackend; onChan
     }
   };
 
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void send(draft);
+  };
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void send(draft);
+    }
+    if (event.key === "Escape") onClose();
+  };
+  const copy = (index: number, text: string) => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(index);
+      window.setTimeout(() => setCopied((current) => (current === index ? null : current)), 1500);
+    });
+  };
+
   return (
-    <section className="k-chat">
-      {turns.length === 0 ? (
-        <p className="k-foot">{ES.ask.hint}</p>
-      ) : (
-        <ol className="k-chat-log" aria-live="polite">
-          {turns.map((turn, index) => (
-            <li key={index} className={turn.role === "user" ? "k-chat-me" : "k-chat-bot"}>
-              <p>{turn.content}</p>
-              {turn.actions && turn.actions.length > 0 && (
-                <ul className="k-chat-actions">
-                  {turn.actions.map((action, n) => (
-                    <li key={n}>{describeAction(action)}</li>
-                  ))}
-                </ul>
-              )}
-              {turn.tokens ? <span className="k-foot">{ES.ask.tokens(turn.tokens)}</span> : null}
-            </li>
-          ))}
-          {busy && (
-            <li className="k-chat-bot k-foot" role="status">
-              {ES.ask.thinking}
-            </li>
+    <aside ref={dock} className="k-dock k-glass" aria-label={ES.ask.title} hidden style={{ width: 0, opacity: 0, marginRight: -12 }}>
+      <div className="k-dock-inner" style={{ width: WIDTH }}>
+        <header className="k-dock-head">
+          <span className="k-dock-title">{ES.ask.title}</span>
+          {turns.length > 0 && !busy && (
+            <button type="button" className="k-icon-btn" onClick={() => setTurns([])} title={ES.ask.newChat} aria-label={ES.ask.newChat}>
+              <Icon name="plus" />
+            </button>
           )}
-        </ol>
-      )}
-      <div ref={end} />
-      {error && (
-        <p role="alert" className="k-alert">
-          {error}
-        </p>
-      )}
-      <form onSubmit={(event) => void submit(event)} className="k-chat-form">
-        <input
-          className="k-field"
-          value={draft}
-          maxLength={2000}
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder={ES.ask.placeholder}
-          aria-label={ES.ask.placeholder}
-          autoFocus
-        />
-        <button type="submit" className="k-btn" disabled={busy || !draft.trim()}>
-          {ES.ask.send}
-        </button>
-      </form>
-      {turns.length > 0 && !busy && (
-        <button type="button" className="k-link" onClick={() => setTurns([])}>
-          {ES.ask.newChat}
-        </button>
-      )}
-    </section>
+          <button type="button" className="k-icon-btn" onClick={onClose} title={ES.ask.close} aria-label={ES.ask.close}>
+            <Icon name="close" />
+          </button>
+        </header>
+
+        <div ref={log} className="k-dock-log" aria-live="polite">
+          {turns.length === 0 ? (
+            <div className="k-dock-empty">
+              <p>{ES.ask.hint}</p>
+              <div className="k-dock-suggest">
+                {ES.ask.suggestions.map((text) => (
+                  <button key={text} type="button" className="k-chip" onClick={() => void send(text)}>
+                    {text}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            turns.map((turn, index) =>
+              turn.role === "user" ? (
+                <div key={index} className="k-msg me">
+                  <p>{turn.content}</p>
+                </div>
+              ) : (
+                <div key={index} className="k-msg bot">
+                  {turn.content && <p>{turn.content}</p>}
+                  {turn.actions && turn.actions.length > 0 && (
+                    <ul className="k-msg-actions">
+                      {turn.actions.map((action, n) => (
+                        <li key={n}>
+                          <Icon name="check" />
+                          {describeAction(action)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {turn.sources && turn.sources.length > 0 && (
+                    <div className="k-msg-sources">
+                      <span className="k-label">{ES.ask.sources}</span>
+                      {turn.sources.map((source) => (
+                        <button key={source.id} type="button" className="k-source" onClick={() => onOpenLink(source.id)} title={source.url}>
+                          <SourceIcon source={source.source} />
+                          <span>{source.title}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="k-msg-foot">
+                    {turn.content && (
+                      <button type="button" className="k-link" onClick={() => copy(index, turn.content)}>
+                        {copied === index ? ES.ask.copied : ES.ask.copy}
+                      </button>
+                    )}
+                    {turn.tokens ? <span>{ES.ask.tokens(turn.tokens)}</span> : null}
+                  </div>
+                </div>
+              ),
+            )
+          )}
+          {busy && (
+            <div className="k-msg bot k-typing" role="status" aria-label={ES.ask.thinking}>
+              <i />
+              <i />
+              <i />
+            </div>
+          )}
+        </div>
+
+        {error && (
+          <p role="alert" className="k-alert">
+            {error}
+          </p>
+        )}
+        <form onSubmit={submit} className="k-dock-form">
+          <textarea
+            ref={input}
+            className="k-dock-input"
+            rows={1}
+            value={draft}
+            maxLength={2000}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={onKey}
+            placeholder={ES.ask.placeholder}
+            aria-label={ES.ask.placeholder}
+          />
+          <button type="submit" className="k-send" disabled={busy || !draft.trim()} aria-label={ES.ask.send} title={ES.ask.send}>
+            <Icon name="arrow" />
+          </button>
+        </form>
+      </div>
+    </aside>
   );
 }

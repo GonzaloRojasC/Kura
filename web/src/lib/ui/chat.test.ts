@@ -9,6 +9,9 @@ describe("describeAction", () => {
     expect(describeAction({ type: "links_added", space: "Leer", count: 1 })).toBe("Agregó 1 enlace a Leer");
     expect(describeAction({ type: "links_added", space: "Leer", count: 3 })).toBe("Agregó 3 enlaces a Leer");
     expect(describeAction({ type: "links_removed", space: "Leer", count: 2 })).toBe("Sacó 2 enlaces de Leer");
+    expect(describeAction({ type: "space_created", space: "Postres", parent: "Cocina" })).toBe("Creó el espacio Postres dentro de Cocina");
+    expect(describeAction({ type: "space_moved", space: "Postres", to: "Cocina" })).toBe("Movió Postres a Cocina");
+    expect(describeAction({ type: "space_moved", space: "Postres", to: null })).toBe("Movió Postres arriba de todo");
   });
 });
 

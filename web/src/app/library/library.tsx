@@ -26,7 +26,7 @@ import { inWindow, type TimeWindow } from "@/lib/ui/time";
 
 import { DeviceList } from "./devices";
 import { VaultActions } from "./vault";
-import { ChatPanel } from "./chat";
+import { ChatDock } from "./chat";
 import { TranscribeSetting } from "./transcribe-setting";
 import { TagSuggestions } from "./tag-suggestions";
 import { SpaceActions, SpacesList } from "./spaces";
@@ -61,7 +61,7 @@ const viewOrder = (view: string, spaceIds: string[]) => (view === "all" ? 0 : vi
 const altersViews = (changes: SyncChanges) =>
   [changes.items, changes.deleted, changes.spaces, changes.deleted_spaces].some((list) => list?.length);
 
-type PanelName = "devices" | "settings" | "spaces" | "create" | "link" | "space" | "ask";
+type PanelName = "devices" | "settings" | "spaces" | "create" | "link" | "space";
 
 /** The library: bento of links, spaces, filters, search, capture, detail, and the PC status. */
 export function Library() {
@@ -84,6 +84,7 @@ export function Library() {
   const [when, setWhen] = useState<TimeWindow>("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const [panel, setPanel] = useState<PanelName | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
@@ -456,7 +457,10 @@ export function Library() {
       <Backdrop />
       {shell && <TitleBar />}
       <div className={`k-app${shell ? " with-titlebar" : ""}`}>
-        <Sidebar spaces={spaces} view={view} onView={goTo} status={pcStatus(health, now)} now={now} onDevices={desktop ? () => setPanel("devices") : null} onAsk={desktop ? () => setPanel("ask") : null} />
+        <Sidebar spaces={spaces} view={view} onView={goTo} status={pcStatus(health, now)} now={now} onDevices={desktop ? () => setPanel("devices") : null} onAsk={desktop ? () => setChatOpen((open) => !open) : null} />
+        {desktop && (
+          <ChatDock backend={desktop} open={chatOpen} onClose={() => setChatOpen(false)} onChanged={refresh} onOpenLink={setOpenId} />
+        )}
         <main ref={main} className="k-main">
           <div className="k-phone-only" style={{ alignItems: "center", gap: 10, marginBottom: 14 }}>
             <Mark size={26} />
@@ -602,11 +606,6 @@ export function Library() {
           <TagSuggestions backend={desktop} />
           <TranscribeSetting backend={desktop} />
           <VaultActions backend={desktop} />
-        </Panel>
-      )}
-      {panel === "ask" && desktop && (
-        <Panel title={ES.ask.title} onClose={closePanel}>
-          <ChatPanel backend={desktop} onChanged={refresh} />
         </Panel>
       )}
       {panel === "spaces" && (

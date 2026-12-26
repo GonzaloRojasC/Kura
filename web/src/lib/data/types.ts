@@ -83,10 +83,18 @@ export interface ChatMessage {
 
 /** What the chat changed in the library, for the person to see. */
 export type ChatAction =
-  | { type: "space_created"; space: string }
+  | { type: "space_created"; space: string; parent?: string }
+  | { type: "space_moved"; space: string; to: string | null }
   | { type: "space_renamed"; space: string; from: string }
   | { type: "links_added"; space: string; count: number }
   | { type: "links_removed"; space: string; count: number };
+
+export interface ChatSource {
+  id: string;
+  title: string;
+  url: string;
+  source: string;
+}
 
 export interface ChatReply {
   reply: string;
@@ -95,6 +103,8 @@ export interface ChatReply {
   tokens: { input: number | null; output: number | null };
   /** The run failed after some tools had already changed the library. */
   incomplete: boolean;
+  /** The links the answer relied on. Missing from older PCs. */
+  sources?: ChatSource[];
 }
 
 /** A possible duplicate tag the PC found; the owner decides. */

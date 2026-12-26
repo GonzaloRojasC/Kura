@@ -135,6 +135,7 @@ def test_the_chat_endpoint_replies_with_the_actions(store):
         "provider": "claude:haiku",
         "tokens": {"input": 10, "output": 2},
         "incomplete": False,
+        "sources": [],
     }
     assert chat.messages == messages
 
@@ -212,3 +213,64 @@ def test_a_failed_run_after_changes_still_reports_them(store):
     assert reply.incomplete is True
     assert reply.actions == [{"type": "space_created", "space": "Datos"}]
     assert store.token_log(1)[0]["kind"] == "chat"
+
+
+def test_the_reply_lists_the_links_it_used_as_sources(store):
+    used = processed(store, "https://a.dev/pandas", "Pandas para principiantes")
+    other = processed(store, "https://b.dev/numpy", "NumPy en 10 minutos")
+
+    class Seen(ChatAgent):
+        def _library(self):
+            lib = LibraryTools(store, None)
+            lib.search("pandas")  # what the model looked at
+            lib.get_link(other)
+            return lib
+
+    text = f"Tenés Pandas para principiantes.\nSOURCES: {used}, not-a-real-id, {used}"
+    query = FakeQuery(result(result=text))
+
+    reply = Seen(store, None, query=query).reply(
+        [{"role": "user", "content": "¿qué tengo de pandas?"}]
+    )
+
+    assert reply.text == "Tenés Pandas para principiantes."
+    assert reply.sources == [
+        {
+            "id": used,
+            "title": "Pandas para principiantes",
+            "url": "https://a.dev/pandas",
+            "source": "article",
+        }
+    ]
+
+
+def test_a_reply_without_a_sources_line_has_none(store):
+    query = FakeQuery(result(result="Hola."))
+
+    reply = ChatAgent(store, None, query=query).reply(
+        [{"role": "user", "content": "hola"}]
+    )
+
+    assert reply.text == "Hola."
+    assert reply.sources == []
+
+
+def test_without_a_sources_line_the_titles_it_names_are_the_sources(store):
+    first = processed(store, "https://a.dev/pandas", "Pandas para principiantes")
+    second = processed(store, "https://b.dev/numpy", "NumPy en 10 minutos")
+    processed(store, "https://c.dev/polars", "Polars a fondo")
+
+    class Seen(ChatAgent):
+        def _library(self):
+            lib = LibraryTools(store, None)
+            lib.search("")  # saw all three
+            return lib
+
+    text = '1. "NumPy en 10 minutos"\n2. "pandas para principiantes" (en Datos)'
+    query = FakeQuery(result(result=text))
+
+    reply = Seen(store, None, query=query).reply(
+        [{"role": "user", "content": "¿qué guardé?"}]
+    )
+
+    assert [s["id"] for s in reply.sources] == [second, first]

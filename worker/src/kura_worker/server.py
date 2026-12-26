@@ -709,6 +709,7 @@ def create_app(
                 "provider": reply.provider,
                 "tokens": {"input": reply.input_tokens, "output": reply.output_tokens},
                 "incomplete": reply.incomplete,
+                "sources": reply.sources,
             }
         )
 
