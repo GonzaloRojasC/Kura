@@ -289,3 +289,19 @@ def test_only_an_uppercase_sources_line_of_its_own_is_cut(text):
 
     assert split_sources(text) == (text, [])
     assert split_sources("Listo.\nSOURCES: a, b") == ("Listo.", ["a", "b"])
+
+
+def test_the_model_sees_when_links_were_saved_and_what_day_it_is(store):
+    link = processed(store, "https://a.dev/pandas", "Pandas para principiantes")
+    lib = LibraryTools(store, None)
+
+    found = lib.search("")
+    read = lib.get_link(link)
+
+    saved = store.get_item(link)["created_at"]
+    assert found[0]["saved_at"] == saved
+    assert read["saved_at"] == saved
+    prompt = conversation_prompt(
+        [{"role": "user", "content": "hola"}], today="2026-12-26"
+    )
+    assert "Today is 2026-12-26." in prompt

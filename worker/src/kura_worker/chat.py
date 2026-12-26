@@ -43,6 +43,8 @@ Inbox. Use the tools to search the library, read links and organize them.
   no asterisks or headings.
 - Search before answering about the library; never invent links.
 - When you mention links, give their titles.
+- Each link has `saved_at` (when it was saved, UTC). Use it and today's date
+  for questions about time ("this week", "yesterday"); list newest first.
 - To fill a space, search for the matching links first, then add them.
 - Create a space only when asked or when the person agrees.
 - You cannot delete links or spaces; say so if asked.
@@ -153,14 +155,19 @@ def build_tools(lib: LibraryTools) -> list:
     ]
 
 
-def conversation_prompt(messages: Sequence[dict[str, str]]) -> str:
+def conversation_prompt(
+    messages: Sequence[dict[str, str]], today: str | None = None
+) -> str:
     lines = []
     for message in list(messages)[-HISTORY:]:
         who = "Person" if message["role"] == "user" else "Assistant"
         lines.append(f"{who}: {message['content']}")
     return (
-        "<conversation>\n" + "\n\n".join(lines) + "\n</conversation>\n\n"
-        "Reply to the person's last message."
+        "<conversation>\n"
+        + "\n\n".join(lines)
+        + "\n</conversation>\n\n"
+        + (f"Today is {today}. " if today else "")
+        + "Reply to the person's last message."
     )
 
 
@@ -195,7 +202,11 @@ class ChatAgent:
                 max_turns=MAX_TURNS,
                 cwd=cwd,
             )
-            result = asyncio.run(self._run(conversation_prompt(messages), options))
+            result = asyncio.run(
+                self._run(
+                    conversation_prompt(messages, self._store.now()[:10]), options
+                )
+            )
         failed = result is None or result.is_error
         if failed and not lib.actions:
             raise ProviderFailedError("Claude could not answer.")

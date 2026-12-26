@@ -240,6 +240,7 @@ class LibraryTools:
             "tags": item.get("tags") or [],
             "spaces": [names[s] for s in item.get("space_ids") or [] if s in names],
             "summary": summary[:SUMMARY_CHARS],
+            "saved_at": item.get("created_at"),
         }
 
 
