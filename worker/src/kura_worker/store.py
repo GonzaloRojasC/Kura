@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .urls import InvalidUrlError, is_short_link, names_one_item, normalize_url
 
@@ -231,6 +232,14 @@ class NotFailedError(Exception):
     """Only a failed item can be retried."""
 
 
+def _newly_followed(url: str, saved_source: str, source: str) -> bool:
+    """A share link of a platform that the canonical rules before v3 did not follow."""
+    if source != saved_source:
+        return True  # lnkd.in or t.co, saved as an article
+    path = urlsplit(url).path
+    return source in ("instagram", "facebook") and path.startswith("/share/")
+
+
 class SpaceNotFoundError(LookupError):
     pass
 
@@ -358,8 +367,12 @@ class Store:
                 continue
             if is_short_link(item["url"]):
                 # Its canonical URL came from following the link; recomputing it
-                # from the link would undo that. Never followed: process it again.
-                if not names_one_item(item["canonical_url"]):
+                # from the link would undo that. Share links the older rules did
+                # not know (lnkd.in, instagram.com/share) are processed again to
+                # reach their post; generic shorteners (bit.ly, pin.it) stay done.
+                if not names_one_item(item["canonical_url"]) and _newly_followed(
+                    item["url"], item["source"], normalized.source
+                ):
                     unresolved.append(item["id"])
                     if normalized.source != item["source"]:
                         sources.append((item["id"], normalized.source))

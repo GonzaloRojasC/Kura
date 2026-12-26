@@ -159,3 +159,27 @@ def test_opening_the_library_fixes_saved_share_links(tmp_path, clock):
     assert resolved["canonical_url"] == "https://www.tiktok.com/@u/video/1"
     assert resolved["status"] == "done"
     store.close()
+
+
+def test_opening_the_library_leaves_finished_generic_short_links_alone(tmp_path, clock):
+    from kura_worker.store import Store
+
+    from .test_duplicates import forget_migration
+
+    path = tmp_path / "kura.db"
+    store = Store(path, clock=clock)
+    queue = JobQueue(store)
+    links = [
+        store.capture(url, "phone").item
+        for url in ("https://bit.ly/3abc", "https://pin.it/xyz")
+    ]
+    for _ in links:
+        claimed = queue.claim("w")
+        queue.complete(claimed.job_id, "w")
+    forget_migration(store)
+    store.close()
+
+    store = Store(path, clock=clock)
+
+    assert [store.get_item(link["id"])["status"] for link in links] == ["done"] * 2
+    store.close()
