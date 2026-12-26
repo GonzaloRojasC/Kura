@@ -46,6 +46,7 @@ const PATHS = {
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   close: <path d="M18 6 6 18M6 6l12 12" />,
   chevron: <path d="m6 9 6 6 6-6" />,
+  up: <path d="M12 19V5M5 12l7-7 7 7" />,
   history: <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" />,
   check: <path d="M20 6 9 17l-5-5" />,
   arrow: <path d="M7 17 17 7M8 7h9v9" />,

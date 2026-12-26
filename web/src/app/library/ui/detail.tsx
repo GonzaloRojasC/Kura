@@ -8,6 +8,7 @@ import { ES } from "@/lib/i18n/es";
 import { hostOf } from "@/lib/ui/cover";
 import { relativeTime } from "@/lib/ui/time";
 
+import { confirmAction } from "./confirm";
 import { Icon } from "./icons";
 import { useThumb } from "./thumb";
 import { gsap, isPhoneLayout, prefersReducedMotion, useGSAP } from "./motion";
@@ -79,8 +80,8 @@ export function Detail({ item, spaces, busy, waiting, now, onClose, onSpaces, on
     setDraft("");
     setNaming(false);
   };
-  const remove = () => {
-    if (window.confirm(ES.detail.confirmDelete(title))) onDelete(item.id);
+  const remove = async () => {
+    if (await confirmAction(ES.detail.confirmDelete(title))) onDelete(item.id);
   };
 
   return (

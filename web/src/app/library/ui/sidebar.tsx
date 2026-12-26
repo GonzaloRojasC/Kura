@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PcStatus, SpaceList } from "@/lib/data";
 import { childrenOf, isInside } from "@/lib/data/spaces";
 import { ES } from "@/lib/i18n/es";
-import { relativeTime } from "@/lib/ui/time";
+import { clockTime, relativeTime } from "@/lib/ui/time";
 
 import { Icon, Mark } from "./icons";
 import { gsap, prefersReducedMotion, useGSAP } from "./motion";
@@ -24,6 +24,8 @@ interface SidebarProps {
   view: string;
   onView: (view: string) => void;
   status: PcStatus;
+  /** The model's usage limit holds the PC queue until then. */
+  pausedUntil?: Date | null;
   now: Date;
   /** Shown on the desktop app only, where devices are paired. */
   onDevices: (() => void) | null;
@@ -31,7 +33,7 @@ interface SidebarProps {
 }
 
 /** Desktop navigation: icons only, expands on hover. */
-export function Sidebar({ spaces, view, onView, status, now, onDevices, onAsk = null }: SidebarProps) {
+export function Sidebar({ spaces, view, onView, status, now, onDevices, onAsk = null, pausedUntil = null }: SidebarProps) {
   const ref = useRef<HTMLElement>(null);
   // Slide the highlight to the active item whenever the view or the list of spaces changes.
   useGSAP(
@@ -116,8 +118,9 @@ export function Sidebar({ spaces, view, onView, status, now, onDevices, onAsk = 
       ...(isInside(all, view, space.id) ? tree(all, space.id, depth + 1) : []),
     ]);
 
-  const statusLabel =
-    status.state === "busy"
+  const statusLabel = pausedUntil
+    ? ES.pc.paused(clockTime(pausedUntil))
+    : status.state === "busy"
       ? ES.pc.busy
       : status.state === "online"
         ? ES.pc.online

@@ -58,6 +58,8 @@ export interface Health {
     last_seen_at: string | null;
     current_item_id: string | null;
   } | null;
+  /** Links the PC still has to process; missing from older PCs. */
+  queue?: { waiting: number; paused_until: string | null };
 }
 
 /** A one-time pairing code; `qr` is the text the desktop encodes in the QR. */

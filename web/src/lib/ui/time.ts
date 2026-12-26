@@ -27,3 +27,8 @@ export function relativeTime(iso: string, now: Date): string {
 export function inWindow(iso: string, window: TimeWindow, now: Date): boolean {
   return elapsed(iso, now) <= WINDOW_DAYS[window] * DAY;
 }
+
+/** Hour and minute in the owner's local time, e.g. "14:30". */
+export function clockTime(date: Date): string {
+  return date.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+}

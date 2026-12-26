@@ -7,6 +7,7 @@ import { ES } from "@/lib/i18n/es";
 import { describeAction, historyForRequest } from "@/lib/ui/chat";
 import { relativeTime } from "@/lib/ui/time";
 
+import { confirmAction } from "./ui/confirm";
 import { Icon, SourceIcon } from "./ui/icons";
 import { gsap, prefersReducedMotion, useGSAP } from "./ui/motion";
 
@@ -138,7 +139,7 @@ export function ChatDock({ backend, open, onClose, onChanged, onOpenLink }: Chat
     }
   };
   const removeChat = async (chat: ChatSummary) => {
-    if (!window.confirm(ES.ask.confirmDelete(chat.title))) return;
+    if (!(await confirmAction(ES.ask.confirmDelete(chat.title)))) return;
     try {
       await backend.deleteChat(chat.id);
       setChats((list) => list?.filter((other) => other.id !== chat.id) ?? null);

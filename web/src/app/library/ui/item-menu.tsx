@@ -6,6 +6,7 @@ import type { Item, Space } from "@/lib/data";
 import { ES } from "@/lib/i18n/es";
 import { hostOf } from "@/lib/ui/cover";
 
+import { confirmAction } from "./confirm";
 import { Icon } from "./icons";
 import { gsap, isPhoneLayout, prefersReducedMotion, useGSAP } from "./motion";
 
@@ -82,11 +83,9 @@ export function ItemMenu({ item, at, spaces, busy, onClose, onDetails, onSpaces,
       setCopied(false);
     }
   };
-  const remove = () => {
-    if (window.confirm(ES.detail.confirmDelete(title))) {
-      onDelete(item.id);
-      onClose();
-    }
+  const remove = async () => {
+    onClose();
+    if (await confirmAction(ES.detail.confirmDelete(title))) onDelete(item.id);
   };
 
   return (

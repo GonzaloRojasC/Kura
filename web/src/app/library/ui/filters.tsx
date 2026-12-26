@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { TimeWindow } from "@/lib/ui/time";
 import { ES } from "@/lib/i18n/es";
 
 import { Icon, SourceIcon } from "./icons";
+import { Panel } from "./panel";
 
 interface FiltersProps {
   /** Sources present in the current view, with how many links each has. */
@@ -23,6 +24,11 @@ const WHEN: TimeWindow[] = ["all", "month", "week"];
 
 /** Source pills, the active tag and the time window; one row on desktop, scrollers on the phone. */
 export function Filters({ sources, total, source, onSource, tag, onTag, when, onWhen, phoneLead }: FiltersProps) {
+  const [picking, setPicking] = useState(false);
+  const pick = (next: string | null) => {
+    onSource(next);
+    setPicking(false);
+  };
   return (
     <>
       <div className="k-filters k-desk-only">
@@ -57,23 +63,26 @@ export function Filters({ sources, total, source, onSource, tag, onTag, when, on
       <div className="k-scroller k-phone-only">
         {phoneLead}
         {sources.length > 1 && (
-          <label className="k-pill k-picker" aria-pressed={source !== null}>
+          <button type="button" className="k-pill" aria-pressed={source !== null} aria-haspopup="dialog" onClick={() => setPicking(true)}>
             {source ? <SourceIcon source={source} /> : <Icon name="all" className="size-[15px]" />}
             {source ? (ES.sources[source] ?? source) : ES.filters.picker}
             <Icon name="chevron" className="size-[14px]" />
-            <select
-              aria-label={ES.filters.sources}
-              value={source ?? ""}
-              onChange={(event) => onSource(event.target.value || null)}
-            >
-              <option value="">{`${ES.filters.allSources} (${total})`}</option>
-              {sources.map(([name, count]) => (
-                <option key={name} value={name}>
-                  {`${ES.sources[name] ?? name} (${count})`}
-                </option>
+          </button>
+        )}
+        {picking && (
+          <Panel title={ES.filters.sources} onClose={() => setPicking(false)}>
+            <ul className="k-choices" role="radiogroup" aria-label={ES.filters.sources}>
+              {[[null, total] as const, ...sources].map(([name, count]) => (
+                <li key={name ?? "all"}>
+                  <button type="button" role="radio" aria-checked={source === name} className="k-choice" onClick={() => pick(name)}>
+                    {name ? <SourceIcon source={name} /> : <Icon name="all" className="size-[16px]" />}
+                    <span>{name ? (ES.sources[name] ?? name) : ES.filters.allSources}</span>
+                    <small>{count}</small>
+                  </button>
+                </li>
               ))}
-            </select>
-          </label>
+            </ul>
+          </Panel>
         )}
         {tag && (
           <button type="button" className="k-pill" aria-pressed="true" onClick={() => onTag(null)} aria-label={ES.filters.clearTag}>

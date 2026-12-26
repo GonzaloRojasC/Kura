@@ -506,3 +506,47 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
 .k-chats .k-icon-btn { opacity: 0; }
 .k-chats li:hover .k-icon-btn, .k-chats .k-icon-btn:focus-visible { opacity: 1; }
 .k-icon-btn[aria-pressed="true"] { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+
+/* ---------- Confirm sheet (instead of the system's gray dialog) ---------- */
+.k-confirm-host .k-scrim { z-index: 60; }
+.k-confirm {
+  position: fixed; z-index: 61; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 380px; max-width: calc(100vw - 24px);
+  padding: 22px; border-radius: 22px; background: #141414; box-shadow: 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 18px;
+}
+.k-confirm p { font-size: 15px; line-height: 1.45; color: var(--text); }
+.k-confirm-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.k-btn.danger-solid { background: #e5484d; color: #fff; }
+.k-btn.danger-solid:hover { background: #f25f63; }
+@media (max-width: 767px), (hover: none) and (max-height: 600px) {
+  .k-confirm { left: 0; right: 0; top: auto; bottom: 0; transform: none; width: auto; max-width: none; border-radius: 28px 28px 0 0; padding: 24px 20px calc(20px + var(--sab)); }
+  .k-confirm-actions .k-btn { flex: 1; height: 48px; font-size: 15px; }
+}
+
+/* ---------- Choice list (source picker on the phone) ---------- */
+.k-choices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.k-choice { width: 100%; display: flex; align-items: center; gap: 12px; padding: 13px 14px; border-radius: 14px; text-align: left; color: var(--text); font-size: 15px; }
+.k-choice:hover, .k-choice[aria-checked="true"] { background: rgba(255, 255, 255, 0.06); }
+.k-choice span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-choice small { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+.k-choice[aria-checked="true"] small { color: var(--accent); }
+
+/* ---------- Devices and PC state ---------- */
+.k-device { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; }
+.k-online { display: inline-flex; align-items: center; gap: 6px; color: #7ee0a1; }
+.k-online i, .k-pc-state i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.k-section { display: flex; flex-direction: column; gap: 8px; }
+.k-note-warn { font-size: 13px; line-height: 1.45; color: #ffb38a; background: rgba(255, 85, 0, 0.1); border-radius: 12px; padding: 10px 12px; }
+.k-pc-state { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.04); color: var(--muted); font-size: 13px; line-height: 1.45; }
+.k-pc-state i { margin-top: 6px; }
+.k-pc-state.on { color: #7ee0a1; }
+.k-pc-state span { color: var(--text); }
+
+/* ---------- Back to top ---------- */
+.k-to-top {
+  position: fixed; z-index: 30; right: 31px; bottom: 96px; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(28, 28, 28, 0.92); color: var(--text); box-shadow: 0 0 0 1px var(--line), 0 10px 28px rgba(0, 0, 0, 0.45); backdrop-filter: blur(12px);
+}
+.k-to-top:hover { background: #262626; }
+@media (max-width: 767px), (hover: none) and (max-height: 600px) {
+  .k-to-top { right: auto; left: 50%; margin-left: -23px; bottom: calc(92px + var(--sab)); }
+}

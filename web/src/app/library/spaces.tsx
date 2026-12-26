@@ -7,6 +7,7 @@ import { flattenTree, isInside, pathOf } from "@/lib/data/spaces";
 import { ES } from "@/lib/i18n/es";
 
 import { CreateForm } from "./ui/create-menu";
+import { confirmAction } from "./ui/confirm";
 import { Icon } from "./ui/icons";
 
 interface SpaceActionsProps {
@@ -27,8 +28,8 @@ export function SpaceActions({ space, spaces, onMove, onRename, onDelete }: Spac
     event.preventDefault();
     if (name?.trim() && (await onRename(name))) setName(null);
   };
-  const remove = () => {
-    if (window.confirm(ES.space.confirmDelete(space.name))) onDelete();
+  const remove = async () => {
+    if (await confirmAction(ES.space.confirmDelete(space.name))) onDelete();
   };
 
   if (name !== null) {

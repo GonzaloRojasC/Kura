@@ -10,6 +10,7 @@ import {
   finishLoad,
   getBackend,
   pcStatus,
+  queueStatus,
   receiveChanges,
   startLoad,
   type Health,
@@ -24,7 +25,7 @@ import { ES } from "@/lib/i18n/es";
 import { topTags } from "@/lib/ui/tags";
 import { inWindow, type TimeWindow } from "@/lib/ui/time";
 
-import { DeviceList } from "./devices";
+import { DeviceList, QueueState } from "./devices";
 import { VaultActions } from "./vault";
 import { ChatDock } from "./chat";
 import { TranscribeSetting } from "./transcribe-setting";
@@ -33,6 +34,8 @@ import { SpaceActions, SpacesList } from "./spaces";
 import { SyncBar } from "./sync-bar";
 import { Backdrop } from "./ui/backdrop";
 import { Bento } from "./ui/bento";
+import { ConfirmHost } from "./ui/confirm";
+import { ToTop, scrollToTop } from "./ui/to-top";
 import { CreateForm, CreateMenu } from "./ui/create-menu";
 import { Detail } from "./ui/detail";
 import { ItemMenu, type MenuAt } from "./ui/item-menu";
@@ -297,6 +300,8 @@ export function Library() {
   const selectedSpace = known.find((space) => space.id === view);
   const title = view === "all" ? ES.nav.all : view === "inbox" ? ES.nav.inbox : (selectedSpace?.name ?? ES.nav.all);
   const goTo = (next: string) => {
+    // The tab you are already on takes you back to the top.
+    if (next === view && !panel) scrollToTop(main.current);
     setSelected(next);
     setSource(null);
     setTag(null);
@@ -458,7 +463,7 @@ export function Library() {
       <Backdrop />
       {shell && <TitleBar />}
       <div className={`k-app${shell ? " with-titlebar" : ""}`}>
-        <Sidebar spaces={spaces} view={view} onView={goTo} status={pcStatus(health, now)} now={now} onDevices={desktop ? () => setPanel("devices") : null} onAsk={desktop ? () => setChatOpen((open) => !open) : null} />
+        <Sidebar spaces={spaces} view={view} onView={goTo} status={pcStatus(health, now)} pausedUntil={queueStatus(health, now)?.pausedUntil ?? null} now={now} onDevices={desktop ? () => setPanel("devices") : null} onAsk={desktop ? () => setChatOpen((open) => !open) : null} />
         {desktop && (
           <ChatDock backend={desktop} open={chatOpen} onClose={() => setChatOpen(false)} onChanged={refresh} onOpenLink={setOpenId} />
         )}
@@ -599,6 +604,7 @@ export function Library() {
       {panel === "devices" && desktop && (
         <Panel title={ES.devices.title} onClose={closePanel}>
           <DeviceList backend={desktop} />
+          <QueueState queue={queueStatus(health, now)} />
           <TagSuggestions backend={desktop} />
           <TranscribeSetting backend={desktop} />
           <VaultActions backend={desktop} />
@@ -641,7 +647,11 @@ export function Library() {
           )}
         </Panel>
       )}
-      {local && <SyncBar backend={local} open={panel === "settings"} onClose={closePanel} />}
+      {local && (
+        <SyncBar backend={local} status={pcStatus(health, now)} queue={queueStatus(health, now)} open={panel === "settings"} onClose={closePanel} />
+      )}
+      <ToTop scroller={main} />
+      <ConfirmHost />
     </>
   );
 }

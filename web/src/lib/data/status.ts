@@ -21,3 +21,16 @@ export function pcStatus(health: Health | null, now: Date): PcStatus {
   if (now.getTime() - lastSeen.getTime() > ONLINE_WINDOW_MS) return { state: "offline", lastSeen };
   return { state: health.worker?.current_item_id ? "busy" : "online", lastSeen };
 }
+
+export interface QueueStatus {
+  waiting: number;
+  /** Set while the model's usage limit holds the queue; it resumes by itself. */
+  pausedUntil: Date | null;
+}
+
+/** The PC's processing queue, from `GET /api/health`; null when the PC is unreachable. */
+export function queueStatus(health: Health | null, now: Date): QueueStatus | null {
+  if (!health) return null;
+  const until = health.queue?.paused_until ? new Date(health.queue.paused_until) : null;
+  return { waiting: health.queue?.waiting ?? 0, pausedUntil: until && until > now ? until : null };
+}

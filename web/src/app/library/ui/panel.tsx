@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { ES } from "@/lib/i18n/es";
 
@@ -24,7 +25,8 @@ export function Panel({ title, onClose, children }: { title: string; onClose: ()
     },
     { scope: ref },
   );
-  return (
+  // On the page itself, so no scrolling row or stacking context can clip or cover it.
+  return createPortal(
     <div ref={ref} onKeyDown={(event) => event.key === "Escape" && close()}>
       <div className="k-scrim" onClick={close} />
       <div className="k-panel" role="dialog" aria-modal="true" aria-label={title}>
@@ -34,6 +36,7 @@ export function Panel({ title, onClose, children }: { title: string; onClose: ()
         </button>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
