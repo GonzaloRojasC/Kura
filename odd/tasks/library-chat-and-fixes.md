@@ -11,7 +11,7 @@ Objective: clean Instagram/Facebook titles, transcribe only the start of long vi
 | ID | Specs | Route | Status | Evidence |
 |---|---|---|---|---|
 | T1 | S1 | inline | done | 622 tests |
-| T2 | S2 | inline | pending | |
+| T2 | S2 | inline | done | 625 tests; real 20-min talk: first 600 s transcribed in 158 s, no audio left |
 | T3 | S3 | inline | pending | worker: LibraryTools + ChatAgent + POST /api/chat |
 | T4 | S3 | inline | pending | web: chat panel, actions, refresh |
 | T5 | S1–S3 | inline | pending | live checks, docs, RDD, install |

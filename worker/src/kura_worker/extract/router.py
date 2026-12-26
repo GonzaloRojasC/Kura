@@ -54,5 +54,13 @@ class ContentExtractor:
             result,
             content_md=transcript.text,
             language=transcript.language,
-            metadata={**result.metadata, "transcript": transcript.engine},
+            metadata={
+                **result.metadata,
+                "transcript": transcript.engine,
+                **(
+                    {"transcribed_seconds": transcript.partial_seconds}
+                    if transcript.partial_seconds
+                    else {}
+                ),
+            },
         )

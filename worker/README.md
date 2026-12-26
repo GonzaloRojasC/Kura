@@ -148,9 +148,12 @@ not HTML (PDFs, images) fail with a message for now.
 ### Transcribing videos
 
 The audio goes into a throwaway folder and is deleted as soon as it is
-transcribed, also when something fails. Videos longer than 30 minutes keep
-their details but are not transcribed; a failed transcription never fails the
-link, it keeps the post text.
+transcribed, also when something fails. The smallest audio stream is
+downloaded (about 25 MB an hour). Of audio longer than 10 minutes only the
+first 10 minutes are transcribed (`metadata.transcribed_seconds`): it says what
+the video is about in a few minutes of work. Videos over 4 hours and live
+streams are not downloaded. A failed transcription never fails the link; it
+keeps the post text.
 
 - **Local (default):** faster-whisper's `small` model, downloaded once (about
   460 MB) into `models/whisper` in the data folder. It runs on the CPU: 45 s of

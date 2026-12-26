@@ -228,3 +228,65 @@ def test_yt_dlp_refuses_live_streams_and_lists_before_downloading(tmp_path, info
     with pytest.raises(NotAVideoError):
         YtDlpDownloader(ydl).download(REEL, tmp_path)
     assert ydl.downloaded is False
+
+
+def test_only_the_start_of_a_long_video_is_transcribed():
+    from kura_worker.extract.video import TRANSCRIBE_SECONDS
+
+    downloader = FakeDownloader({**INFO, "duration": 3 * 3600})
+    transcriber = FakeTranscriber()
+    trims = []
+
+    def trim(source, target, seconds):
+        trims.append((source.name, seconds))
+        target.write_bytes(b"part")
+        return target
+
+    result = extract_video_post(
+        REEL, FakeFetcher({}), downloader, transcriber, trim=trim
+    )
+
+    assert trims == [("123.m4a", TRANSCRIBE_SECONDS)]
+    assert transcriber.paths[0].name != "123.m4a"
+    assert result.metadata["transcribed_seconds"] == TRANSCRIBE_SECONDS
+    assert not downloader.folders[0].exists()
+
+
+def test_a_short_video_is_transcribed_whole():
+    downloader = FakeDownloader(INFO)
+    trims = []
+
+    result = extract_video_post(
+        REEL,
+        FakeFetcher({}),
+        downloader,
+        FakeTranscriber(),
+        trim=lambda *a: trims.append(a),
+    )
+
+    assert trims == []
+    assert "transcribed_seconds" not in result.metadata
+
+
+def test_trimming_real_audio_keeps_only_the_start(tmp_path):
+    import math
+    import wave
+
+    import av
+
+    from kura_worker.extract.video import _audio_seconds, trim_audio
+
+    source = tmp_path / "long.wav"
+    with wave.open(str(source), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(8000)
+        frames = bytearray()
+        for n in range(8000 * 5):
+            frames += int(8000 * math.sin(n / 10)).to_bytes(2, "little", signed=True)
+        out.writeframes(bytes(frames))
+
+    part = trim_audio(source, tmp_path / "part.wav", 2)
+
+    assert abs(_audio_seconds(part) - 2) < 0.1
+    assert av.open(str(part)).streams.audio[0].rate == 16000

@@ -6,7 +6,7 @@ this computer, and deleted right after, whatever happens.
 
 import logging
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -17,8 +17,11 @@ from .web import MAX_CONTENT_CHARS, extract_web_page
 
 log = logging.getLogger(__name__)
 
-# Longer videos keep their details but are not transcribed.
-MAX_SECONDS = 30 * 60
+# Longer videos keep their details but are not downloaded.
+MAX_SECONDS = 4 * 3600
+# Only the start of longer audio is transcribed: it says what the video is about
+# at a fraction of the time.
+TRANSCRIBE_SECONDS = 10 * 60
 
 
 @dataclass(frozen=True)
@@ -37,6 +40,8 @@ class Transcript:
     language: str | None
     # Which transcriber wrote it: "groq" or "local".
     engine: str
+    # Set when only the first seconds of a longer audio were transcribed.
+    partial_seconds: float | None = None
 
 
 class TooLongError(Exception):
@@ -74,6 +79,7 @@ def extract_video_post(
     transcriber: Transcriber,
     *,
     max_chars: int = MAX_CONTENT_CHARS,
+    trim=None,
 ) -> Extraction:
     with tempfile.TemporaryDirectory(prefix="kura-audio-") as folder:
         try:
@@ -97,7 +103,7 @@ def extract_video_post(
                 metadata={**page.metadata, "transcript": "none"},
             )
         try:
-            transcript = transcriber.transcribe(info.audio)
+            transcript = _transcribe(info, transcriber, Path(folder), trim)
         except Exception:
             log.exception("Could not transcribe %s", url)
             return _build(info, None, "failed", max_chars)
@@ -105,16 +111,57 @@ def extract_video_post(
 
 
 def transcribe_url(
-    url: str, downloader: AudioDownloader, transcriber: Transcriber
+    url: str, downloader: AudioDownloader, transcriber: Transcriber, *, trim=None
 ) -> Transcript | None:
     """What is said in a video, or None when it cannot be downloaded or read."""
     with tempfile.TemporaryDirectory(prefix="kura-audio-") as folder:
         try:
             info = downloader.download(url, Path(folder))
-            return transcriber.transcribe(info.audio)
+            return _transcribe(info, transcriber, Path(folder), trim)
         except Exception as error:  # noqa: BLE001 - the item keeps what it already has
             log.info("Could not transcribe %s (%s)", url, error)
             return None
+
+
+def _transcribe(
+    info: VideoInfo, transcriber: Transcriber, folder: Path, trim
+) -> Transcript:
+    if (info.duration or 0) <= TRANSCRIBE_SECONDS:
+        return transcriber.transcribe(info.audio)
+    start = (trim or trim_audio)(info.audio, folder / "start.wav", TRANSCRIBE_SECONDS)
+    return replace(transcriber.transcribe(start), partial_seconds=TRANSCRIBE_SECONDS)
+
+
+def trim_audio(source: Path, target: Path, seconds: float) -> Path:
+    """The first `seconds` of `source` as 16 kHz mono WAV, what Whisper reads.
+
+    Ten minutes take about 19 MB, under Groq's 25 MB limit.
+    """
+    import av
+
+    with av.open(str(source)) as inp, av.open(str(target), "w", format="wav") as out:
+        stream = out.add_stream("pcm_s16le", rate=16000, layout="mono")
+        resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+        written, limit = 0, int(seconds * 16000)
+        for frame in inp.decode(audio=0):
+            for chunk in resampler.resample(frame):
+                if written >= limit:
+                    break
+                keep = min(chunk.samples, limit - written)
+                if keep < chunk.samples:
+                    data = chunk.to_ndarray()[:, :keep]
+                    chunk = av.AudioFrame.from_ndarray(
+                        data, format="s16", layout="mono"
+                    )
+                    chunk.sample_rate = 16000
+                written += keep
+                for packet in stream.encode(chunk):
+                    out.mux(packet)
+            if written >= limit:
+                break
+        for packet in stream.encode(None):
+            out.mux(packet)
+    return target
 
 
 def _build(
@@ -126,6 +173,8 @@ def _build(
     else:
         content = info.description or text or None
     metadata: dict[str, Any] = {"transcript": kind}
+    if transcript and transcript.partial_seconds:
+        metadata["transcribed_seconds"] = transcript.partial_seconds
     if info.duration:
         metadata["duration"] = info.duration
     if content and len(content) > max_chars:
@@ -157,8 +206,9 @@ class YtDlpDownloader:
 
     def download(self, url: str, folder: Path) -> VideoInfo:
         options = {
-            # Audio-only streams first; a whole small video when there is none.
-            "format": "bestaudio[acodec!=none]/best[filesize<200M]/best",
+            # The smallest audio stream is plenty for speech and keeps long
+            # videos small (about 25 MB an hour); a small whole video otherwise.
+            "format": "worstaudio[acodec!=none]/bestaudio[acodec!=none]/best[filesize<200M]/best",
             "outtmpl": str(folder / "%(id)s.%(ext)s"),
             "noplaylist": True,
             "quiet": True,
