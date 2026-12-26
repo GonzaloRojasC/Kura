@@ -8,11 +8,12 @@ from .test_thumb_backfill import set_row
 
 
 @pytest.mark.parametrize(
-    ("title", "author", "expected"),
+    ("title", "author", "source", "expected"),
     [
         (
             'Felipe Salinas en Instagram: "Clone any voice from a short clip in real time, without an account. Link in bio"',
             None,
+            "instagram",
             (
                 "Clone any voice from a short clip in real time, without an account.",
                 "Felipe Salinas",
@@ -21,25 +22,35 @@ from .test_thumb_backfill import set_row
         (
             "Ana on Instagram: “Recetas fáciles 🍝”",
             None,
+            "instagram",
             ("Recetas fáciles 🍝", "Ana"),
         ),
         (
             "7 mill. reproducciones · 21 mil reacciones | Para founders, agencias y pymes que quieren usar agentes de IA. Más texto",
             None,
+            "facebook",
             ("Para founders, agencias y pymes que quieren usar agentes de IA.", None),
         ),
-        ("1.2K views · 30 reactions | Short clip", "Page", ("Short clip", "Page")),
-        ("A normal article title", "Lucía", ("A normal article title", "Lucía")),
-        (None, None, (None, None)),
+        (
+            "1.2K views · 30 reactions | Short clip",
+            "Page",
+            "facebook",
+            ("Short clip", "Page"),
+        ),
+        # Other sources keep their titles, even ones that look like a wrapper.
+        ("10 views on design | Blog", None, "web", ("10 views on design | Blog", None)),
+        ('Ana en Instagram: "Hola"', None, "web", ('Ana en Instagram: "Hola"', None)),
+        ("A normal article title", "Lucía", "web", ("A normal article title", "Lucía")),
+        (None, None, "facebook", (None, None)),
     ],
 )
-def test_clean_title(title, author, expected):
-    assert clean_title(title, author) == expected
+def test_clean_title(title, author, source, expected):
+    assert clean_title(title, author, source) == expected
 
 
 def test_a_long_caption_is_cut_at_a_word():
     caption = "palabra " * 40
-    title, _ = clean_title(f'Ana en Instagram: "{caption}"', None)
+    title, _ = clean_title(f'Ana en Instagram: "{caption}"', None, "instagram")
 
     assert len(title) <= 91
     assert title.endswith("…")

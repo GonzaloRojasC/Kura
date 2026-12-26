@@ -39,8 +39,8 @@ def test_a_page_with_only_preview_tags_keeps_its_description_as_content():
 
     result = extract_web_page(url, fetcher)
 
-    # The Instagram wrapper becomes caption plus author.
-    assert (result.title, result.author) == ("Arroz que no se pega", "Chef Ana")
+    # The page title is kept as served; the router cleans social wrappers.
+    assert result.title.startswith("Chef Ana en Instagram")
     assert result.content_md == (
         "El truco es lavar el arroz tres veces y no destapar la olla. #cocina #arroz"
     )

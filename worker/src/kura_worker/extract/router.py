@@ -5,6 +5,7 @@ from dataclasses import replace
 from ..queue import ClaimedJob
 from . import Extraction
 from .fetch import Fetcher
+from .social import clean_title
 from .video import AudioDownloader, Transcriber, extract_video_post, transcribe_url
 from .web import extract_web_page
 from .youtube import Transcripts, extract_youtube, video_id
@@ -30,6 +31,13 @@ class ContentExtractor:
         self._transcriber = transcriber
 
     def __call__(self, job: ClaimedJob) -> Extraction:
+        result = self._extract(job)
+        title, author = clean_title(result.title, result.author, job.source)
+        if (title, author) == (result.title, result.author):
+            return result
+        return replace(result, title=title, author=author)
+
+    def _extract(self, job: ClaimedJob) -> Extraction:
         url = job.canonical_url
         if job.source == "youtube" and video_id(url):
             result = extract_youtube(url, self._fetcher, self._transcripts)

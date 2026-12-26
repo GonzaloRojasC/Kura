@@ -9,7 +9,6 @@ from trafilatura.utils import load_html
 from ..errors import PermanentJobError
 from . import Extraction
 from .fetch import Fetcher
-from .social import clean_title
 
 HTML_TYPES = {"text/html", "application/xhtml+xml", ""}
 
@@ -39,9 +38,8 @@ def extract_web_page(
     description = meta.description if meta else None
     # Social posts usually serve only preview tags; their description is the post.
     content = content or description
-    title, author = clean_title(
-        meta.title if meta else None, meta.author if meta else None
-    )
+    title = meta.title if meta else None
+    author = meta.author if meta else None
     if not content and not title:
         raise PermanentJobError("Kura could not find readable content on this page.")
 

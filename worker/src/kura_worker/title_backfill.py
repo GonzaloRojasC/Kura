@@ -23,10 +23,10 @@ class TitleBackfill:
         changed = 0
         with self._store.write() as conn:
             rows = conn.execute(
-                "select id, title, author from items where title is not null"
+                "select id, title, author, source from items where title is not null"
             ).fetchall()
             for row in rows:
-                title, author = clean_title(row["title"], row["author"])
+                title, author = clean_title(row["title"], row["author"], row["source"])
                 if (title, author) == (row["title"], row["author"]):
                     continue
                 conn.execute(

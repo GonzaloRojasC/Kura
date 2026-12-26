@@ -109,3 +109,15 @@ def test_youtube_videos_with_captions_are_not_downloaded():
 
     assert extract(job("youtube", watch)).metadata["captions"] != "none"
     assert downloader.folders == []
+
+
+def test_social_titles_are_cleaned_for_their_source_only():
+    url = "https://www.instagram.com/p/abc123/"
+    fetcher = FakeFetcher({url: html_page(url, "social_post.html")})
+    extract = ContentExtractor(fetcher, FakeTranscripts([]))
+
+    post = extract(job("instagram", url))
+    same_page_as_web = extract(job("web", url))
+
+    assert (post.title, post.author) == ("Arroz que no se pega", "Chef Ana")
+    assert same_page_as_web.title.startswith("Chef Ana en Instagram")
