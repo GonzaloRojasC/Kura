@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { childrenOf, isInside, pathOf, withChildrenUp } from "./spaces";
+import { childrenOf, flattenTree, isInside, pathOf, withChildrenUp } from "./spaces";
 import type { Space } from "./types";
 
 const s = (id: string, parent_id: string | null = null, name = id): Space => ({
@@ -36,5 +36,9 @@ describe("space tree", () => {
     const moved = withChildrenUp(tree, "b", "2026-12-12T00:00:00Z");
 
     expect(moved).toEqual([{ ...s("c", "a"), updated_at: "2026-12-12T00:00:00Z" }]);
+  });
+
+  it("lists the whole tree depth first, with each space's depth", () => {
+    expect(flattenTree(tree).map(([x, depth]) => `${x.id}${depth}`)).toEqual(["a0", "b1", "c2", "d0", "x0"]);
   });
 });

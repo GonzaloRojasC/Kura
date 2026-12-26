@@ -495,3 +495,5 @@ form.k-space-actions .k-field { flex: 1 1 100%; }
 .k-send:disabled { opacity: 0.3; }
 .k-send svg { width: 16px; height: 16px; }
 @media (max-width: 767px) { .k-dock { display: none; } }
+.k-picker { position: relative; }
+.k-picker select { position: absolute; inset: 0; opacity: 0; width: 100%; font-size: 16px; }

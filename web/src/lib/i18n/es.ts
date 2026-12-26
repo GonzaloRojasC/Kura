@@ -37,6 +37,7 @@ export const ES = {
   },
   filters: {
     sources: "FUENTES",
+    picker: "Fuentes",
     allSources: "Todas",
     clearTag: "Quitar filtro",
     when: { all: "Siempre", month: "Este mes", week: "Esta semana" },

@@ -19,7 +19,7 @@ import {
   type SyncChanges,
 } from "@/lib/data";
 
-import { childrenOf, pathOf } from "@/lib/data/spaces";
+import { pathOf } from "@/lib/data/spaces";
 import { ES } from "@/lib/i18n/es";
 import { topTags } from "@/lib/ui/tags";
 import { inWindow, type TimeWindow } from "@/lib/ui/time";
@@ -538,11 +538,6 @@ export function Library() {
                 <button type="button" className="k-pill" aria-pressed={view === "inbox"} onClick={() => goTo("inbox")}>
                   {ES.nav.inbox} <span className="k-c">{spaces?.inbox_count ?? 0}</span>
                 </button>
-                {childrenOf(known, null).map((space) => (
-                  <button key={space.id} type="button" className="k-pill" aria-pressed={view === space.id} onClick={() => goTo(space.id)}>
-                    {space.name} <span className="k-c">{space.item_count}</span>
-                  </button>
-                ))}
               </>
             }
           />

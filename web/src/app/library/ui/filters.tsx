@@ -56,20 +56,25 @@ export function Filters({ sources, total, source, onSource, tag, onTag, when, on
       </div>
       <div className="k-scroller k-phone-only">
         {phoneLead}
-        {sources.length > 1 && <span className="k-divider" aria-hidden="true" />}
-        {sources.length > 1 &&
-          sources.map(([name]) => (
-          <button
-            key={name}
-            type="button"
-            className="k-pill icon"
-            aria-pressed={source === name}
-            aria-label={ES.sources[name] ?? name}
-            onClick={() => onSource(source === name ? null : name)}
-          >
-            <SourceIcon source={name} />
-          </button>
-        ))}
+        {sources.length > 1 && (
+          <label className="k-pill k-picker" aria-pressed={source !== null}>
+            {source ? <SourceIcon source={source} /> : <Icon name="all" className="size-[15px]" />}
+            {source ? (ES.sources[source] ?? source) : ES.filters.picker}
+            <Icon name="chevron" className="size-[14px]" />
+            <select
+              aria-label={ES.filters.sources}
+              value={source ?? ""}
+              onChange={(event) => onSource(event.target.value || null)}
+            >
+              <option value="">{`${ES.filters.allSources} (${total})`}</option>
+              {sources.map(([name, count]) => (
+                <option key={name} value={name}>
+                  {`${ES.sources[name] ?? name} (${count})`}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {tag && (
           <button type="button" className="k-pill" aria-pressed="true" onClick={() => onTag(null)} aria-label={ES.filters.clearTag}>
             #{tag} <Icon name="close" className="size-[14px]" />

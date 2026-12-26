@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 
 import type { Space, SpaceList } from "@/lib/data";
-import { isInside, pathOf } from "@/lib/data/spaces";
+import { flattenTree, isInside, pathOf } from "@/lib/data/spaces";
 import { ES } from "@/lib/i18n/es";
 
 import { CreateForm } from "./ui/create-menu";
@@ -97,8 +97,15 @@ export function SpacesList({ spaces, view, onView, onCreate }: SpacesListProps) 
     <>
       {spaces.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          {spaces.map((space) => (
-            <button key={space.id} type="button" className="k-nav" aria-current={view === space.id ? "page" : undefined} onClick={() => onView(space.id)}>
+          {flattenTree(spaces).map(([space, depth]) => (
+            <button
+              key={space.id}
+              type="button"
+              className="k-nav"
+              style={depth ? { paddingLeft: 12 + depth * 16 } : undefined}
+              aria-current={view === space.id ? "page" : undefined}
+              onClick={() => onView(space.id)}
+            >
               <span className="k-dot">
                 <i />
               </span>

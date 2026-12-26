@@ -57,3 +57,10 @@ export function withChildrenUp(spaces: readonly Space[], deletedId: string, stam
   const parent = deleted ? parentOf(spaces, deleted) : null;
   return spaces.filter((space) => space.parent_id === deletedId).map((space) => ({ ...space, parent_id: parent, updated_at: stamp }));
 }
+
+/** Every space depth first, each with how deep it sits (0 at the top level). */
+export function flattenTree<S extends Space>(spaces: readonly S[]): [S, number][] {
+  const walk = (parentId: string | null, depth: number): [S, number][] =>
+    childrenOf(spaces, parentId).flatMap((space) => [[space, depth] as [S, number], ...walk(space.id, depth + 1)]);
+  return walk(null, 0);
+}
